@@ -20,19 +20,24 @@ should have a test.
 3. Credentials passed to the drill.
 4. The honesty of the report: a PASS must mean the checks really passed.
 
-## Threats and planned controls
+## Threats and controls
 
-| Threat | Control |
-|---|---|
-| A drill reaches production (wrong host, shared network) | Sandbox containers run on an internal Docker network with no external route; config refuses production-looking targets. |
-| A drill changes or deletes backups | Backup access is read-only by design; the delete-denied security check uses a separate test object, never real backups. |
-| Secrets or personal data leak into reports, logs or Slack | Reports hold check names, counts and timings, not row data; secret-looking values are redacted; query results are not echoed. |
-| A false PASS (skipped check, crashed step, no checks) | Fail closed: any non-PASS status is FAIL, and a drill with no checks fails (tested in `internal/report`). |
-| A silent stop (the drill stops running and nobody notices) | Report timestamps and a last-success metric for dead-man alerts. |
-| A notification fails silently | A failed notification is recorded and makes the run exit non-zero. |
-| Leftover sandboxes holding restored data | Sandboxes are labelled and removed at the end, including after failures and timeouts. |
-| A malicious or corrupted backup attacks the host | Restores run inside containers with resource limits and no host mounts beyond the backup file. |
-| A tampered release binary | Pinned CI actions, signed checksums and build provenance on releases. |
+**Done** means the control is built and has a test; **planned** means it
+comes with a later feature.
+
+| Threat | Control | State |
+|---|---|---|
+| A drill reaches production (wrong host, shared network) | Sandbox containers run on an internal Docker network with no external route; config refuses production-looking targets. | Planned (app drills) |
+| A drill changes or deletes backups | The backup is only read and copied into a private 0700 sandbox; SQLite opens the copy, never the original. Tests check the backup's hash is unchanged and no files appear beside it. The delete-denied security check will use a separate test object. | Done (SQLite) |
+| Custom SQL changes data | Every connection is `query_only`; a write query fails the check. Tested. | Done |
+| A hostile backup file attacks the drill | `trusted_schema=OFF`, `cell_size_check=ON`, memory-mapped I/O off; pure-Go SQLite (no C code). | Done |
+| Secrets or personal data leak into reports, logs or Slack | Reports hold check names, counts, timestamps and hashes, not row data. Text results of custom queries are never shown (tested); integrity and foreign key failures name tables, not rows. | Done (reports) |
+| A false PASS (skipped check, crashed step, no checks, typo in config) | Fail closed: any non-PASS status is FAIL; checks that could not run are recorded as failures; a config with no checks, unknown keys or unbuilt features is rejected; NULL, unparseable or future timestamps fail. All tested. | Done |
+| A silent stop (the drill stops running and nobody notices) | Report timestamps and a last-success metric for dead-man alerts. | Partly (timestamps) |
+| A notification fails silently | A failed notification is recorded and makes the run exit non-zero. A report that cannot be written already fails the run (tested). | Partly |
+| Leftover sandboxes holding restored data | The sandbox is removed on every path, including failure, timeout and Ctrl-C. Tested. | Done (SQLite) |
+| A malicious or corrupted backup attacks the host | Restores of server databases will run inside containers with resource limits and no host mounts beyond the backup file. | Planned |
+| A tampered release binary | Pinned CI actions (done); signed checksums and build provenance on releases (planned). | Partly |
 
 ## Out of scope
 

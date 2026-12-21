@@ -8,3 +8,5 @@ recoverproof-report*.json
 .env.*
 !.env.example
 .DS_Store
+.idea/
+.vscode/
