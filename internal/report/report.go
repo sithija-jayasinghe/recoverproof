@@ -2,14 +2,17 @@
 //
 // The report is fail-closed: a drill passes only when at least one check ran
 // and every check passed. A check that was skipped or could not run counts as
-// a failure. Every field is always present in the JSON, so reports can be
-// compared and copied into spreadsheets without missing columns.
+// a failure. Every field is always present in the JSON (a value that does not
+// apply is null), so reports can be compared and copied into spreadsheets
+// without missing columns.
 package report
 
 import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"time"
 )
 
@@ -27,27 +30,51 @@ const TimeFormat = "2006-01-02 15:04:05 UTC"
 
 // Check is the result of one verification step.
 type Check struct {
-	// Name identifies the check, for example "db.integrity" or "app.health".
+	// Name identifies the check, for example "data.integrity".
 	Name string `json:"name"`
-	// Stage groups checks: "precheck", "restore", "data", "app" or "security".
+	// Stage groups checks: "precheck", "restore" or "data".
 	Stage  string `json:"stage"`
 	Status Status `json:"status"`
-	// Detail says what was found, or why the check failed.
+	// Detail says what was found, or why the check failed. It never holds
+	// row data.
 	Detail     string  `json:"detail"`
 	DurationMS float64 `json:"duration_ms"`
 }
 
+// Source describes the backup that was tested.
+type Source struct {
+	Type       string `json:"type"`
+	Path       string `json:"path"`
+	SizeBytes  int64  `json:"size_bytes"`
+	SHA256     string `json:"sha256"`
+	ModifiedAt string `json:"modified_at"`
+}
+
+// Recovery holds the recovery point (RPO) and recovery time (RTO) evidence.
+// A null target means none was set.
+type Recovery struct {
+	RestoreSeconds   float64  `json:"restore_duration_seconds"`
+	RTOTargetSeconds *float64 `json:"rto_target_seconds"`
+	RTOMet           *bool    `json:"rto_met"`
+	NewestDataAt     string   `json:"newest_data_at"`
+	DataAgeSeconds   *float64 `json:"data_age_seconds"`
+	RPOTargetSeconds *float64 `json:"rpo_target_seconds"`
+	RPOMet           *bool    `json:"rpo_met"`
+}
+
 // Report is the evidence record for one drill run.
 type Report struct {
-	Tool       string  `json:"tool"`
-	Version    string  `json:"version"`
-	Drill      string  `json:"drill"`
-	Trigger    string  `json:"trigger"`
-	StartedAt  string  `json:"started_at"`
-	FinishedAt string  `json:"finished_at"`
-	DurationS  float64 `json:"duration_seconds"`
-	Status     Status  `json:"status"`
-	Checks     []Check `json:"checks"`
+	Tool       string   `json:"tool"`
+	Version    string   `json:"version"`
+	Drill      string   `json:"drill"`
+	Trigger    string   `json:"trigger"`
+	StartedAt  string   `json:"started_at"`
+	FinishedAt string   `json:"finished_at"`
+	DurationS  float64  `json:"duration_seconds"`
+	Status     Status   `json:"status"`
+	Source     Source   `json:"source"`
+	Recovery   Recovery `json:"recovery"`
+	Checks     []Check  `json:"checks"`
 	// Errors lists every failed check as "name: detail", so a failure can be
 	// read without scanning all checks.
 	Errors []string `json:"errors"`
@@ -108,4 +135,34 @@ func (r *Report) WriteJSON(w io.Writer) error {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	return enc.Encode(r)
+}
+
+// WriteFile writes the report to path atomically: it writes a temporary file
+// in the same directory and renames it, so a reader never sees half a report.
+func (r *Report) WriteFile(path string) (err error) {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".recoverproof-report-*.json")
+	if err != nil {
+		return fmt.Errorf("write report: %w", err)
+	}
+	defer func() {
+		if err != nil {
+			_ = os.Remove(tmp.Name())
+		}
+	}()
+	if err = r.WriteJSON(tmp); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("write report: %w", err)
+	}
+	if err = tmp.Close(); err != nil {
+		return fmt.Errorf("write report: %w", err)
+	}
+	// Reports hold no secrets or row data, so they may be readable by others.
+	if err = os.Chmod(tmp.Name(), 0o644); err != nil { // #nosec G302 -- report is not secret
+		return fmt.Errorf("write report: %w", err)
+	}
+	if err = os.Rename(tmp.Name(), path); err != nil {
+		return fmt.Errorf("write report: %w", err)
+	}
+	return nil
 }

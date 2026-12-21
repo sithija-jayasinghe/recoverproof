@@ -1,0 +1,200 @@
+package drill
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/sithija-jayasinghe/recoverproof/internal/config"
+
+	// Pure-Go SQLite driver, registered as "sqlite3". Only this file knows
+	// which driver is used.
+	_ "github.com/ncruces/go-sqlite3/driver"
+)
+
+// openSandbox opens the sandbox copy of the database.
+//
+// The copy is opened read-write so SQLite can create its own temporary files
+// for WAL-mode databases, but every connection is set query_only, so checks
+// and custom SQL cannot change data. The schema is not trusted (a backup may
+// be hostile) and memory-mapped I/O is off.
+func openSandbox(ctx context.Context, path string) (*sql.DB, error) {
+	q := url.Values{}
+	q.Set("mode", "rw")
+	q.Add("_pragma", "query_only(1)")
+	q.Add("_pragma", "trusted_schema(0)")
+	q.Add("_pragma", "cell_size_check(1)")
+	q.Add("_pragma", "mmap_size(0)")
+	u := url.URL{Scheme: "file", Path: path, RawQuery: q.Encode()}
+
+	db, err := sql.Open("sqlite3", u.String())
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	// Reading the schema proves the file opens as a database.
+	var n int
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema").Scan(&n); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("cannot open as a SQLite database: %w", err)
+	}
+	return db, nil
+}
+
+// checkIntegrity runs PRAGMA integrity_check. It passes only when SQLite
+// returns exactly one row reading "ok".
+func checkIntegrity(ctx context.Context, db *sql.DB) error {
+	rows, err := db.QueryContext(ctx, "PRAGMA integrity_check")
+	if err != nil {
+		return fmt.Errorf("integrity check could not run: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var problems []string
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			return fmt.Errorf("integrity check could not run: %w", err)
+		}
+		problems = append(problems, s)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("integrity check could not run: %w", err)
+	}
+	if len(problems) == 1 && problems[0] == "ok" {
+		return nil
+	}
+	if len(problems) == 0 {
+		return errors.New("integrity check returned nothing")
+	}
+	return fmt.Errorf("%d problem(s), first: %s", len(problems), truncate(problems[0], 200))
+}
+
+// checkForeignKeys runs PRAGMA foreign_key_check and fails if any row breaks
+// a foreign key. Only table names are reported, never row data.
+func checkForeignKeys(ctx context.Context, db *sql.DB) error {
+	rows, err := db.QueryContext(ctx, "PRAGMA foreign_key_check")
+	if err != nil {
+		return fmt.Errorf("foreign key check could not run: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	count := 0
+	tables := map[string]bool{}
+	for rows.Next() {
+		var table, parent string
+		var rowid, fkid sql.NullInt64
+		if err := rows.Scan(&table, &rowid, &parent, &fkid); err != nil {
+			return fmt.Errorf("foreign key check could not run: %w", err)
+		}
+		count++
+		tables[table] = true
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("foreign key check could not run: %w", err)
+	}
+	if count == 0 {
+		return nil
+	}
+	return fmt.Errorf("%d row(s) break foreign keys, in tables: %s", count, strings.Join(sortedKeys(tables), ", "))
+}
+
+// countRows returns the number of rows in table.
+func countRows(ctx context.Context, db *sql.DB, table string) (int64, error) {
+	var n int64
+	q := "SELECT count(*) FROM " + quoteIdent(table) // #nosec G202 -- the table name is quoted as an identifier.
+	if err := db.QueryRowContext(ctx, q).Scan(&n); err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
+// quoteIdent quotes a SQLite identifier, doubling any embedded quotes.
+func quoteIdent(s string) string {
+	return `"` + strings.ReplaceAll(s, `"`, `""`) + `"`
+}
+
+// singleValue runs query and returns its only value. It fails unless the
+// query returns exactly one row with exactly one column.
+func singleValue(ctx context.Context, db *sql.DB, query string) (any, error) {
+	rows, err := db.QueryContext(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	cols, err := rows.Columns()
+	if err != nil {
+		return nil, err
+	}
+	if len(cols) != 1 {
+		return nil, fmt.Errorf("query must return exactly one column, got %d", len(cols))
+	}
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		return nil, errors.New("query returned no rows, expected one")
+	}
+	var v any
+	if err := rows.Scan(&v); err != nil {
+		return nil, err
+	}
+	if rows.Next() {
+		return nil, errors.New("query returned more than one row, expected one")
+	}
+	return v, rows.Err()
+}
+
+// compareExpect checks a query result against the expected value. Text
+// results are never echoed, because they may be row data.
+func compareExpect(got any, want config.Scalar) error {
+	if want.IsInt {
+		n, ok := got.(int64)
+		if !ok {
+			return fmt.Errorf("expected the whole number %d, got %s", want.Int, describeType(got))
+		}
+		if n != want.Int {
+			return fmt.Errorf("got %d, want %d", n, want.Int)
+		}
+		return nil
+	}
+	var s string
+	switch v := got.(type) {
+	case string:
+		s = v
+	case []byte:
+		s = string(v)
+	default:
+		return fmt.Errorf("expected text, got %s", describeType(got))
+	}
+	if s != want.String {
+		return errors.New("got a different text value (text values are not shown in reports)")
+	}
+	return nil
+}
+
+func describeType(v any) string {
+	switch v.(type) {
+	case nil:
+		return "NULL"
+	case int64:
+		return "a whole number"
+	case float64:
+		return "a decimal number"
+	case string, []byte:
+		return "text"
+	case time.Time:
+		return "a timestamp"
+	default:
+		return fmt.Sprintf("a %T", v)
+	}
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n] + "…"
+}

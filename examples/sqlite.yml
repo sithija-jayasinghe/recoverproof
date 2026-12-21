@@ -1,0 +1,39 @@
+# A SQLite recovery drill. Paths are relative to this file.
+# Run: recoverproof drill --config examples/sqlite.yml
+drill: example-app
+
+source:
+  type: sqlite
+  # The backup to test. It is copied into a private sandbox and never opened
+  # directly. A -wal or -journal file next to it fails the drill: back up with
+  # `sqlite3 app.db ".backup backup.db"` or `VACUUM INTO 'backup.db'`.
+  path: ./backup.db
+
+checks:
+  # PRAGMA integrity_check. On by default.
+  integrity: true
+  # PRAGMA foreign_key_check: no row may break a foreign key.
+  foreign_keys: true
+  # The fewest rows each table must have.
+  min_rows:
+    leads: 1
+  # RPO: the newest data must be at most this old. The query must return one
+  # timestamp (ISO 8601 text, or Unix seconds). Times without a zone are UTC.
+  freshness:
+    query: SELECT MAX(created_at) FROM leads
+    max_age: 2d
+  # Custom checks. Each query must return exactly one value. Text results are
+  # never shown in reports; numbers are.
+  sql:
+    - name: no leads without an email
+      query: SELECT count(*) FROM leads WHERE email IS NULL OR email = ''
+      expect: 0
+  # RTO: copying and opening the backup must take at most this long.
+  restore_time_target: 5m
+
+# The whole drill stops and fails after this long. Default 30m.
+timeout: 10m
+
+report:
+  # Written for passing and failing drills. Default recoverproof-report.json.
+  path: ./recoverproof-report.json
