@@ -1,0 +1,43 @@
+# Changelog
+
+All notable changes to Recoverproof are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/). Before 1.0.0, a minor version may
+change the config or report format.
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-21
+
+First release: recovery drills for SQLite backups.
+
+### Added
+
+- `recoverproof drill --config <file>` runs a recovery drill and writes a
+  JSON evidence report, for passing and failing drills.
+- SQLite backups from a local file, or from S3-compatible storage (AWS S3,
+  Cloudflare R2, Backblaze B2, MinIO): one exact key, or the newest object
+  under a prefix whose name matches a pattern. Verified against Cloudflare
+  R2.
+- Prechecks: the backup exists, is a SQLite file, is within `max_size`, and
+  has no `-wal` or `-journal` file beside it.
+- The backup is copied or downloaded into a private sandbox, hashed with
+  SHA-256 and opened there; the original is never opened or changed. The
+  sandbox is removed on every path, including timeout and Ctrl-C.
+- Checks: integrity, foreign keys, minimum rows per table, data freshness
+  (RPO), custom SQL assertions and restore time (RTO).
+- Exit codes: 0 passed, 1 failed (or report not written), 2 usage or config
+  error.
+
+### Security
+
+- Fails closed: checks that could not run are failures, and a config with
+  unknown keys, unbuilt features or no checks is rejected.
+- Custom SQL runs read-only; text query results never appear in reports.
+- S3 credentials come only from the environment and never appear in
+  reports or errors. The S3 client can only list, HEAD and GET, uses https
+  (http only for localhost), refuses redirects and pins downloads to the
+  object's ETag.
+
+[Unreleased]: https://github.com/sithija-jayasinghe/recoverproof/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/sithija-jayasinghe/recoverproof/releases/tag/v0.1.0

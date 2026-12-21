@@ -41,7 +41,7 @@ comes with a later feature.
 | A drill writes to or deletes from the backup bucket | The S3 client has no upload or delete code at all: it only lists, sends HEAD and GET. Use a read-only key. Tested (only GET and HEAD are sent). | Done |
 | Signed requests sent to the wrong host or in clear text | Plain http is refused except for localhost; redirects are refused; TLS 1.2+. Tested. | Done |
 | The wrong object is tested (an old backup, a checksum file, a half-written upload) | With a prefix, only names matching the required pattern can be picked, newest first, and the report names the object. Downloads are pinned to the ETag, size-checked and capped by max_size. A -wal/-journal object fails the drill, and a 403 while checking for one is a failure, not a pass. Tested. | Done |
-| A tampered release binary | Pinned CI actions (done); signed checksums and build provenance on releases (planned). | Partly |
+| A tampered release binary | Releases are built only by the release workflow from a tag on main, with SHA-pinned actions and least-privilege permissions. Each release has SHA256SUMS and GitHub build provenance for every archive (`gh attestation verify`). Version tags are protected and signed. | Done |
 
 ## Out of scope
 
