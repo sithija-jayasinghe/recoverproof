@@ -1,0 +1,18 @@
+version: "2"
+linters:
+  enable:
+    - errcheck
+    - govet
+    - ineffassign
+    - staticcheck
+    - unused
+    - gosec
+    - misspell
+  exclusions:
+    # Don't flag unchecked errors from fmt.Fprint* and similar writes to
+    # stdout/stderr. Errors that matter (reports, files) are still checked.
+    presets:
+      - std-error-handling
+formatters:
+  enable:
+    - gofmt

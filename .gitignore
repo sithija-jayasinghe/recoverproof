@@ -1,0 +1,10 @@
+/bin/
+/dist/
+*.test
+*.out
+coverage.*
+recoverproof-report*.json
+.env
+.env.*
+!.env.example
+.DS_Store

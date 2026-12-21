@@ -1,0 +1,27 @@
+name: Bug report
+description: Something doesn't work as documented.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you ran, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: config
+    attributes:
+      label: Config (with secrets removed)
+      render: yaml
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `recoverproof version`
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: OS and Docker version
