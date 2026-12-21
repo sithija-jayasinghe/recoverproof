@@ -11,9 +11,11 @@ sandbox, starts your app against them, checks that the app really works, and
 writes an evidence report. It also checks that your backups are safe from the
 people and systems that write them.
 
-> Status: **pre-alpha.** SQLite drills from a local backup file work today.
-> App drills, other sources and notifications are on the [roadmap](#roadmap).
-> The config and report formats may still change.
+> Status: **v0.1, early.** SQLite drills from a local file or S3-compatible
+> storage work today. Litestream, notifications, app drills and backup
+> security checks are on the [roadmap](#roadmap). Before 1.0, the config and
+> report formats may change between minor versions; see the
+> [changelog](CHANGELOG.md).
 
 ## The problem
 
@@ -183,22 +185,24 @@ run.
 
 ## Roadmap
 
-**v0.1: SQLite drill**
+**v0.1: SQLite drill** (released)
 - [x] Config loading and strict validation
 - [x] SQLite source from a local file, with integrity and foreign key checks
 - [x] Freshness check (RPO) and restore time (RTO) with targets
 - [x] Custom SQL assertions
 - [x] JSON evidence report
 - [x] SQLite source from S3-compatible storage (S3, R2, B2, MinIO)
+
+**v0.2: Litestream and notifications**
 - [ ] Litestream source (`litestream restore` into the sandbox)
 - [ ] Slack and webhook notifications
 
-**v0.2: whole-app drill**
+**v0.3: whole-app drill**
 - [ ] Restore files and volumes alongside the database
 - [ ] Start the app's Docker Compose services on an isolated network
 - [ ] HTTP smoke tests (status, body contains, known record visible)
 
-**v0.3: backup security checks**
+**v0.4: backup security checks**
 - [ ] Object Lock / versioning on, retention set on the newest object
 - [ ] Delete-denied test with the backup writer's credential
 - [ ] Encryption key reachable off-server, decryption works

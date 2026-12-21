@@ -144,8 +144,8 @@ func (c Checks) Count() int {
 
 // notYet lists keys from the planned format that this version does not run.
 var notYet = map[string]string{
-	"app":    "app drills (starting your app against the restored data) are planned for v0.2",
-	"notify": "notifications are planned for a later v0.1 release",
+	"app":    "app drills (starting your app against the restored data) are planned for v0.3",
+	"notify": "notifications are planned for v0.2",
 }
 
 var drillName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,62}$`)
