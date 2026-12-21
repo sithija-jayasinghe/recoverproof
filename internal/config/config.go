@@ -10,7 +10,9 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -18,6 +20,8 @@ import (
 	"time"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/sithija-jayasinghe/recoverproof/internal/s3"
 )
 
 // Config is a whole drill config.
@@ -29,13 +33,53 @@ type Config struct {
 	Report  Report   `yaml:"report"`
 }
 
-// Source says where the backup comes from.
+// Source says where the backup comes from: a local Path or an S3 object.
 type Source struct {
 	// Type is the kind of backup. Only "sqlite" is supported in this version.
 	Type string `yaml:"type"`
-	// Path is the backup file. A relative path is resolved against the
+	// Path is a local backup file. A relative path is resolved against the
 	// directory that holds the config file.
 	Path string `yaml:"path"`
+	// S3 is a backup in S3-compatible storage.
+	S3 *S3Source `yaml:"s3"`
+}
+
+// S3Source is a backup object in S3-compatible storage. Credentials are not
+// part of the config: they are read from the environment at run time.
+type S3Source struct {
+	// Endpoint is the service URL, such as
+	// https://<account>.r2.cloudflarestorage.com. Empty means AWS S3.
+	Endpoint string `yaml:"endpoint"`
+	// Region is the bucket's region; "auto" for Cloudflare R2.
+	Region string `yaml:"region"`
+	Bucket string `yaml:"bucket"`
+	// Key is one exact object. Use either Key or Prefix.
+	Key string `yaml:"key"`
+	// Prefix picks the newest object under it whose name (the part after
+	// the prefix) matches Pattern.
+	Prefix  string `yaml:"prefix"`
+	Pattern string `yaml:"pattern"`
+	// PathStyle puts the bucket in the URL path. On by default when an
+	// endpoint is set, off for AWS.
+	PathStyle *bool `yaml:"path_style"`
+	// MaxSize is the largest backup that will be downloaded.
+	MaxSize Size `yaml:"max_size"`
+}
+
+// PathStyleEnabled reports whether to use path-style URLs.
+func (s S3Source) PathStyleEnabled() bool {
+	if s.PathStyle != nil {
+		return *s.PathStyle
+	}
+	return s.Endpoint != ""
+}
+
+// Location is the backup's address for reports, such as s3://bucket/key.
+func (s S3Source) Location() string {
+	if s.Key != "" {
+		return "s3://" + s.Bucket + "/" + s.Key
+	}
+	return "s3://" + s.Bucket + "/" + s.Prefix + s.Pattern
 }
 
 // Checks lists what to verify on the restored copy.
@@ -77,6 +121,7 @@ type Report struct {
 const (
 	defaultTimeout    = 30 * time.Minute
 	defaultReportPath = "recoverproof-report.json"
+	defaultMaxSize    = 10 << 30 // 10 GiB
 )
 
 // IntegrityEnabled reports whether the integrity check runs.
@@ -146,6 +191,9 @@ func Parse(data []byte) (*Config, error) {
 	if cfg.Report.Path == "" {
 		cfg.Report.Path = defaultReportPath
 	}
+	if cfg.Source.S3 != nil && cfg.Source.S3.MaxSize == 0 {
+		cfg.Source.S3.MaxSize = defaultMaxSize
+	}
 	return &cfg, nil
 }
 
@@ -166,11 +214,16 @@ func (c *Config) validate() error {
 	default:
 		add("source.type: unknown type %q (supported: sqlite)", c.Source.Type)
 	}
-	if strings.TrimSpace(c.Source.Path) == "" {
-		add("source.path: required")
-	}
-	if strings.Contains(c.Source.Path, "://") {
-		add("source.path: remote sources are not supported yet; give a local file path")
+	hasPath := strings.TrimSpace(c.Source.Path) != ""
+	switch {
+	case hasPath && c.Source.S3 != nil:
+		add("source: set either path or s3, not both")
+	case !hasPath && c.Source.S3 == nil:
+		add("source: set path (a local file) or s3 (an object in S3-compatible storage)")
+	case hasPath && strings.Contains(c.Source.Path, "://"):
+		add("source.path: must be a local file path; for S3 use the source.s3 block")
+	case c.Source.S3 != nil:
+		errs = append(errs, c.Source.S3.validate()...)
 	}
 
 	ch := c.Checks
@@ -219,12 +272,93 @@ func (c *Config) validate() error {
 }
 
 func (c *Config) resolvePaths(base string) {
-	if !filepath.IsAbs(c.Source.Path) {
+	if c.Source.Path != "" && !filepath.IsAbs(c.Source.Path) {
 		c.Source.Path = filepath.Join(base, c.Source.Path)
 	}
 	if !filepath.IsAbs(c.Report.Path) {
 		c.Report.Path = filepath.Join(base, c.Report.Path)
 	}
+}
+
+func (s *S3Source) validate() []error {
+	var errs []error
+	add := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
+	if s.Endpoint != "" {
+		u, err := url.Parse(s.Endpoint)
+		if err != nil {
+			add("source.s3.endpoint: invalid URL")
+		} else if err := s3.CheckEndpoint(u); err != nil {
+			add("source.s3.endpoint: %s", strings.TrimPrefix(err.Error(), "s3: "))
+		}
+	}
+	if strings.TrimSpace(s.Region) == "" {
+		add("source.s3.region: required (for Cloudflare R2 use auto)")
+	}
+	if strings.TrimSpace(s.Bucket) == "" {
+		add("source.s3.bucket: required")
+	}
+	switch {
+	case s.Key != "" && s.Prefix != "":
+		add("source.s3: set either key or prefix, not both")
+	case s.Key == "" && s.Prefix == "":
+		add("source.s3: set key (one object) or prefix with pattern (the newest matching object)")
+	case s.Key != "":
+		if strings.HasSuffix(s.Key, "/") {
+			add("source.s3.key: must name an object, not a folder (use prefix and pattern for the newest object in a folder)")
+		}
+		if s.Pattern != "" {
+			add("source.s3.pattern: only used with prefix")
+		}
+	default:
+		if s.Pattern == "" {
+			add("source.s3.pattern: required with prefix, so that only backup files can be picked (for example *.db)")
+		} else if _, err := path.Match(s.Pattern, ""); err != nil {
+			add("source.s3.pattern: invalid pattern")
+		}
+	}
+	if s.MaxSize < 0 {
+		add("source.s3.max_size: must be more than 0")
+	}
+	return errs
+}
+
+// Size is a number of bytes. It accepts a plain number or a number with a
+// unit: B, KB, MB, GB, TB (powers of 1000) or KiB, MiB, GiB, TiB (powers of
+// 1024).
+type Size int64
+
+// UnmarshalYAML parses a size.
+func (z *Size) UnmarshalYAML(n *yaml.Node) error {
+	v, err := ParseSize(n.Value)
+	if err != nil {
+		return fmt.Errorf("line %d: %w", n.Line, err)
+	}
+	*z = Size(v)
+	return nil
+}
+
+var sizeUnits = map[string]int64{
+	"": 1, "B": 1,
+	"KB": 1e3, "MB": 1e6, "GB": 1e9, "TB": 1e12,
+	"KIB": 1 << 10, "MIB": 1 << 20, "GIB": 1 << 30, "TIB": 1 << 40,
+}
+
+// ParseSize parses a size such as 500MB or 10GiB.
+func ParseSize(s string) (int64, error) {
+	t := strings.TrimSpace(s)
+	i := 0
+	for i < len(t) && t[i] >= '0' && t[i] <= '9' {
+		i++
+	}
+	unit, ok := sizeUnits[strings.ToUpper(strings.TrimSpace(t[i:]))]
+	if i == 0 || !ok {
+		return 0, fmt.Errorf("invalid size %q (use a number with B, KB, MB, GB, TB, KiB, MiB, GiB or TiB)", s)
+	}
+	n, err := strconv.ParseInt(t[:i], 10, 64)
+	if err != nil || n <= 0 || n > (1<<62)/unit {
+		return 0, fmt.Errorf("invalid size %q", s)
+	}
+	return n * unit, nil
 }
 
 // Duration is a time.Duration that also accepts a "d" (day) suffix, such as
