@@ -48,6 +48,9 @@ type Source struct {
 	SizeBytes  int64  `json:"size_bytes"`
 	SHA256     string `json:"sha256"`
 	ModifiedAt string `json:"modified_at"`
+	// ETag is the object's ETag for S3 sources, empty for local files. It
+	// is an identifier, not a checksum.
+	ETag string `json:"etag"`
 }
 
 // Recovery holds the recovery point (RPO) and recovery time (RTO) evidence.

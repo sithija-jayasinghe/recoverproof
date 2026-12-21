@@ -84,8 +84,20 @@ func TestParseRejects(t *testing.T) {
 		{"notify not built yet", base + "notify: {slack_webhook_env: X}\n", `"notify" is not supported yet`},
 		{"litestream not built yet", "drill: d\nsource: {type: litestream, path: x}\n", `"litestream" is not supported yet`},
 		{"unknown source type", "drill: d\nsource: {type: oracle, path: x}\n", "unknown type"},
-		{"remote path", "drill: d\nsource: {type: sqlite, path: 's3://b/x.db'}\n", "remote sources are not supported"},
-		{"missing path", "drill: d\nsource: {type: sqlite}\n", "source.path: required"},
+		{"remote path", "drill: d\nsource: {type: sqlite, path: 's3://b/x.db'}\n", "for S3 use the source.s3 block"},
+		{"missing path", "drill: d\nsource: {type: sqlite}\n", "set path (a local file) or s3"},
+		{"path and s3", "drill: d\nsource: {type: sqlite, path: x.db, s3: {region: auto, bucket: b, key: k}}\n", "either path or s3, not both"},
+		{"s3 no region", "drill: d\nsource: {type: sqlite, s3: {bucket: b, key: k}}\n", "region: required"},
+		{"s3 no bucket", "drill: d\nsource: {type: sqlite, s3: {region: auto, key: k}}\n", "bucket: required"},
+		{"s3 key and prefix", "drill: d\nsource: {type: sqlite, s3: {region: auto, bucket: b, key: k, prefix: p/}}\n", "either key or prefix"},
+		{"s3 neither key nor prefix", "drill: d\nsource: {type: sqlite, s3: {region: auto, bucket: b}}\n", "set key (one object) or prefix"},
+		{"s3 key is a folder", "drill: d\nsource: {type: sqlite, s3: {region: auto, bucket: b, key: dir/}}\n", "not a folder"},
+		{"s3 prefix without pattern", "drill: d\nsource: {type: sqlite, s3: {region: auto, bucket: b, prefix: p/}}\n", "pattern: required with prefix"},
+		{"s3 bad pattern", "drill: d\nsource: {type: sqlite, s3: {region: auto, bucket: b, prefix: p/, pattern: '[x'}}\n", "invalid pattern"},
+		{"s3 pattern with key", "drill: d\nsource: {type: sqlite, s3: {region: auto, bucket: b, key: k, pattern: '*.db'}}\n", "only used with prefix"},
+		{"s3 http endpoint", "drill: d\nsource: {type: sqlite, s3: {endpoint: 'http://s3.example.com', region: auto, bucket: b, key: k}}\n", "must use https"},
+		{"s3 credentials in config", "drill: d\nsource: {type: sqlite, s3: {region: auto, bucket: b, key: k, secret_access_key: x}}\n", "field secret_access_key not found"},
+		{"s3 bad size", "drill: d\nsource: {type: sqlite, s3: {region: auto, bucket: b, key: k, max_size: lots}}\n", "invalid size"},
 		{"bad drill name", "drill: 'My Drill'\nsource: {type: sqlite, path: x.db}\n", "drill: must be"},
 		{"no checks", base + "checks: {integrity: false}\n", "no checks enabled"},
 		{"negative min rows", base + "checks: {min_rows: {t: -1}}\n", "must be 0 or more"},
@@ -105,6 +117,65 @@ func TestParseRejects(t *testing.T) {
 				t.Fatalf("error %q does not contain %q", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+func TestParseS3Source(t *testing.T) {
+	c, err := Parse([]byte(`
+drill: r2-drill
+source:
+  type: sqlite
+  s3:
+    endpoint: https://acc.r2.cloudflarestorage.com
+    region: auto
+    bucket: backups
+    prefix: trace/
+    pattern: "*.db"
+    max_size: 2GiB
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := c.Source.S3
+	if !s.PathStyleEnabled() || s.MaxSize != 2<<30 || s.Location() != "s3://backups/trace/*.db" {
+		t.Fatalf("unexpected s3 source: %+v path_style=%v", s, s.PathStyleEnabled())
+	}
+	// Defaults for AWS: virtual-hosted URLs and a 10 GiB cap.
+	c, err = Parse([]byte("drill: d\nsource: {type: sqlite, s3: {region: eu-west-1, bucket: b, key: x.db}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Source.S3.PathStyleEnabled() || c.Source.S3.MaxSize != defaultMaxSize {
+		t.Fatalf("unexpected defaults: %+v", c.Source.S3)
+	}
+}
+
+func TestLoadDoesNotTouchS3Keys(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "drill.yml")
+	if err := os.WriteFile(p, []byte("drill: d\nsource: {type: sqlite, s3: {region: auto, bucket: b, key: x.db}}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Source.S3.Key != "x.db" || c.Source.Path != "" {
+		t.Fatalf("an S3 key must not be joined to the config directory: %+v", c.Source)
+	}
+}
+
+func TestParseSize(t *testing.T) {
+	ok := map[string]int64{"100": 100, "100B": 100, "5MB": 5e6, "2GiB": 2 << 30, "1 TB": 1e12, "3kib": 3 << 10}
+	for in, want := range ok {
+		if got, err := ParseSize(in); err != nil || got != want {
+			t.Errorf("ParseSize(%q) = %d, %v; want %d", in, got, err, want)
+		}
+	}
+	for _, bad := range []string{"", "0", "-5MB", "MB", "1.5GB", "5PB", "99999999999TB"} {
+		if _, err := ParseSize(bad); err == nil {
+			t.Errorf("ParseSize(%q) should fail", bad)
+		}
 	}
 }
 

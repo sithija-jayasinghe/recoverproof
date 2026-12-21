@@ -37,6 +37,10 @@ comes with a later feature.
 | A notification fails silently | A failed notification is recorded and makes the run exit non-zero. A report that cannot be written already fails the run (tested). | Partly |
 | Leftover sandboxes holding restored data | The sandbox is removed on every path, including failure, timeout and Ctrl-C. Tested. | Done (SQLite) |
 | A malicious or corrupted backup attacks the host | Restores of server databases will run inside containers with resource limits and no host mounts beyond the backup file. | Planned |
+| S3 credentials leak | Read only from environment variables, never from the config (an access key in the config is rejected). Never written to reports or errors; S3 error messages are not copied either. Tested. | Done |
+| A drill writes to or deletes from the backup bucket | The S3 client has no upload or delete code at all: it only lists, sends HEAD and GET. Use a read-only key. Tested (only GET and HEAD are sent). | Done |
+| Signed requests sent to the wrong host or in clear text | Plain http is refused except for localhost; redirects are refused; TLS 1.2+. Tested. | Done |
+| The wrong object is tested (an old backup, a checksum file, a half-written upload) | With a prefix, only names matching the required pattern can be picked, newest first, and the report names the object. Downloads are pinned to the ETag, size-checked and capped by max_size. A -wal/-journal object fails the drill, and a 403 while checking for one is a failure, not a pass. Tested. | Done |
 | A tampered release binary | Pinned CI actions (done); signed checksums and build provenance on releases (planned). | Partly |
 
 ## Out of scope

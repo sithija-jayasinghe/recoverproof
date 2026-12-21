@@ -106,11 +106,67 @@ Use `--trigger` to record what started the drill, such as `schedule` or `ci`.
 Every configured check appears in the report. If an earlier step fails, the
 checks that could not run are recorded as failures, not skipped.
 
+### Backups in S3, R2, B2 or MinIO
+
+Set `source.s3` instead of `source.path` (see
+[`examples/sqlite-s3.yml`](examples/sqlite-s3.yml)):
+
+```yaml
+source:
+  type: sqlite
+  s3:
+    endpoint: https://<account-id>.r2.cloudflarestorage.com   # leave out for AWS S3
+    region: auto            # the bucket's region; "auto" for Cloudflare R2
+    bucket: my-backups
+    key: app/backup.db      # one exact object, or:
+    # prefix: app/          # the newest object under this prefix...
+    # pattern: "*.db"       # ...whose name matches this pattern
+    max_size: 10GiB         # largest backup to download (default 10GiB)
+```
+
+Credentials come **only** from the environment, never from the config file:
+`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and, for temporary keys,
+`AWS_SESSION_TOKEN`. Give Recoverproof a **read-only** key: it needs to read
+objects, and to list the bucket when you use `prefix`.
+
+What changes for an S3 source:
+
+- The object must exist, be a plausible size and not be larger than
+  `max_size`. With `prefix`, only names matching `pattern` can be picked, so
+  a newer checksum or `-wal` file never wins. The report says which object
+  was picked.
+- A `-wal` or `-journal` object next to the backup fails the drill. If the
+  key isn't allowed to check (S3 answers 403 instead of 404), the drill fails
+  too, rather than assuming there is none.
+- The object is downloaded into the sandbox, pinned to its ETag so it can't
+  change mid-download, and hashed. The restore time (RTO) includes the
+  download.
+- Recoverproof only lists, inspects and downloads. It contains no code that
+  uploads or deletes. Plain `http` endpoints are refused except for
+  `localhost`, and redirects are refused.
+
+The client uses the standard S3 API and AWS Signature Version 4, tested
+against AWS's published signing examples.
+
+**Verified against Cloudflare R2** (December 2026), with a read-only API
+token on a test bucket:
+
+| Test | Result |
+|---|---|
+| Exact `key` | PASS; downloaded SHA-256 matched the uploaded file |
+| `prefix` + `pattern` | PASS; picked the newest `.db`, ignored a newer `.sha256` |
+| Wrong secret | FAIL at `precheck.object` with 403 |
+| `-wal` object beside the backup | FAIL at `precheck.sidecar_files` |
+
+Not yet verified against AWS S3, Backblaze B2 or MinIO; if you run it against
+one of them, please open an issue with the result.
+
 ### The report
 
 A JSON report is written for every drill, passed or failed. Every field is
 always present; a value that does not apply is `null`. It holds the backup's
-size and SHA-256, the RPO and RTO evidence, and each check with its result.
+location, size and SHA-256 (and ETag for S3), the RPO and RTO evidence, and
+each check with its result.
 It never holds row data: text results of your queries are not shown.
 
 ### Exit codes
@@ -133,7 +189,7 @@ run.
 - [x] Freshness check (RPO) and restore time (RTO) with targets
 - [x] Custom SQL assertions
 - [x] JSON evidence report
-- [ ] SQLite source from S3-compatible storage
+- [x] SQLite source from S3-compatible storage (S3, R2, B2, MinIO)
 - [ ] Litestream source (`litestream restore` into the sandbox)
 - [ ] Slack and webhook notifications
 

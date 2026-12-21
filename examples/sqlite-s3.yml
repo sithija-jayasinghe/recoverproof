@@ -1,0 +1,39 @@
+# A SQLite recovery drill on a backup in S3-compatible storage
+# (AWS S3, Cloudflare R2, Backblaze B2, MinIO).
+#
+# Credentials come only from the environment (use a read-only key):
+#   export AWS_ACCESS_KEY_ID=...
+#   export AWS_SECRET_ACCESS_KEY=...
+# Run: recoverproof drill --config examples/sqlite-s3.yml
+drill: example-app-r2
+
+source:
+  type: sqlite
+  s3:
+    # Leave out for AWS S3. For R2: https://<account-id>.r2.cloudflarestorage.com
+    endpoint: https://ACCOUNT_ID.r2.cloudflarestorage.com
+    # The bucket's region; "auto" for Cloudflare R2.
+    region: auto
+    bucket: my-backups
+    # Test the newest object under app/ whose name matches *.db.
+    # For one exact object, use `key: app/backup.db` instead.
+    prefix: app/
+    pattern: "*.db"
+    # The largest backup that will be downloaded. Default 10GiB.
+    max_size: 2GiB
+
+checks:
+  integrity: true
+  foreign_keys: true
+  min_rows:
+    leads: 1
+  freshness:
+    query: SELECT MAX(created_at) FROM leads
+    max_age: 2d
+  # For S3 this includes the download.
+  restore_time_target: 15m
+
+timeout: 30m
+
+report:
+  path: ./recoverproof-report.json
