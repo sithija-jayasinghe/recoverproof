@@ -58,13 +58,27 @@ into a container and check it. Recoverproof goes past that:
   timestamps that you can hand to an auditor.
 - **Small.** One static binary, few dependencies, no database, no telemetry.
 
-## Quickstart: SQLite
+## Install
 
-Build it (Go 1.27+):
+Download the archive for your system from the
+[latest release](https://github.com/sithija-jayasinghe/recoverproof/releases/latest),
+check it, and put `recoverproof` on your `PATH`:
+
+```sh
+# Check the download against the published checksums
+sha256sum --ignore-missing -c SHA256SUMS      # macOS: shasum -a 256 --ignore-missing -c SHA256SUMS
+
+# Check it was built by this repository's release workflow (GitHub CLI)
+gh attestation verify recoverproof_0.1.0_linux_amd64.tar.gz --repo sithija-jayasinghe/recoverproof
+```
+
+Or build it with Go 1.27+:
 
 ```sh
 go install github.com/sithija-jayasinghe/recoverproof/cmd/recoverproof@latest
 ```
+
+## Quickstart: SQLite
 
 Make a consistent backup of a SQLite database, then copy
 [`examples/sqlite.yml`](examples/sqlite.yml) next to it and edit the checks:
@@ -222,7 +236,8 @@ make test    # runs the tests with the race detector
 make check   # vet, lint and vulnerability scan
 ```
 
-Requires Go 1.27 or later.
+Requires Go 1.27 or later. Releases are cut from version tags; see
+[docs/RELEASING.md](docs/RELEASING.md).
 
 ## Security
 

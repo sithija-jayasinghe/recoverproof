@@ -37,6 +37,8 @@ make fmt     # format
   and build and pass tests on their own. PRs are merged with a merge commit,
   so every commit is kept.
 - Write commit messages in the imperative ("Add SQLite source").
+- Add a line to the `Unreleased` section of [CHANGELOG.md](CHANGELOG.md) for
+  any change a user would notice.
 
 By contributing you agree that your contribution is licensed under the
 [MIT License](LICENSE), and to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
