@@ -37,6 +37,9 @@ type Options struct {
 	// TempDir is where the sandbox directory is made. Empty means the
 	// system default.
 	TempDir string
+	// Getenv reads environment variables (S3 credentials). Tests replace
+	// it. Nil means os.Getenv.
+	Getenv func(string) string
 }
 
 // Run runs the drill described by cfg and returns its finished report.
@@ -44,12 +47,18 @@ func Run(ctx context.Context, cfg *config.Config, opt Options) *report.Report {
 	if opt.Now == nil {
 		opt.Now = time.Now
 	}
+	if opt.Getenv == nil {
+		opt.Getenv = os.Getenv
+	}
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(cfg.Timeout))
 	defer cancel()
 
 	r := report.New(cfg.Drill, opt.Trigger, opt.Version, opt.Now())
 	r.Source.Type = cfg.Source.Type
 	r.Source.Path = cfg.Source.Path
+	if cfg.Source.S3 != nil {
+		r.Source.Path = cfg.Source.S3.Location()
+	}
 	setTargets(r, cfg)
 
 	d := &run{cfg: cfg, opt: opt, r: r}
@@ -64,21 +73,19 @@ type run struct {
 	r   *report.Report
 }
 
+// fetchFunc brings the backup into the sandbox directory. It records its
+// own steps and reports whether they all passed.
+type fetchFunc func(dir string) (copyResult, bool)
+
 func (d *run) execute(ctx context.Context) {
-	// 1. Prechecks.
-	var src backupFile
-	ok := d.step("precheck.file", "precheck", func() error {
-		var err error
-		src, err = statBackup(d.cfg.Source.Path)
-		if err == nil {
-			d.r.Source.SizeBytes = src.size
-			d.r.Source.ModifiedAt = src.modTime.UTC().Format(report.TimeFormat)
-		}
-		return err
-	}) &&
-		d.step("precheck.sqlite_header", "precheck", func() error { return checkHeader(src.path) }) &&
-		d.step("precheck.sidecar_files", "precheck", func() error { return checkSidecars(src.path) })
-	if !ok {
+	// 1. Prechecks, which depend on where the backup is.
+	var fetch fetchFunc
+	if d.cfg.Source.S3 != nil {
+		fetch = d.prepareS3(ctx)
+	} else {
+		fetch = d.prepareLocal(ctx)
+	}
+	if fetch == nil {
 		d.notRun("a precheck failed")
 		return
 	}
@@ -93,16 +100,9 @@ func (d *run) execute(ctx context.Context) {
 	defer func() { _ = os.RemoveAll(dir) }()
 
 	restoreStart := d.opt.Now()
-	var cp copyResult
-	if !d.step("restore.copy", "restore", func() error {
-		var err error
-		cp, err = copyToSandbox(ctx, src, dir)
-		if err == nil {
-			d.r.Source.SHA256 = cp.sha256
-		}
-		return err
-	}) {
-		d.notRun("the backup could not be copied")
+	cp, ok := fetch(dir)
+	if !ok {
+		d.notRun("the backup could not be restored")
 		return
 	}
 	var db *sql.DB
@@ -159,6 +159,37 @@ func (d *run) execute(ctx context.Context) {
 	}
 }
 
+// prepareLocal prechecks a local backup file and returns how to copy it.
+func (d *run) prepareLocal(ctx context.Context) fetchFunc {
+	var src backupFile
+	ok := d.step("precheck.file", "precheck", func() error {
+		var err error
+		src, err = statBackup(d.cfg.Source.Path)
+		if err == nil {
+			d.r.Source.SizeBytes = src.size
+			d.r.Source.ModifiedAt = src.modTime.UTC().Format(report.TimeFormat)
+		}
+		return err
+	}) &&
+		d.step("precheck.sqlite_header", "precheck", func() error { return checkHeader(src.path) }) &&
+		d.step("precheck.sidecar_files", "precheck", func() error { return checkSidecars(src.path) })
+	if !ok {
+		return nil
+	}
+	return func(dir string) (copyResult, bool) {
+		var cp copyResult
+		ok := d.step("restore.copy", "restore", func() error {
+			var err error
+			cp, err = copyToSandbox(ctx, src, dir)
+			if err == nil {
+				d.r.Source.SHA256 = cp.sha256
+			}
+			return err
+		})
+		return cp, ok
+	}
+}
+
 func (d *run) freshness(ctx context.Context, db *sql.DB, f *config.Freshness) error {
 	v, err := singleValue(ctx, db, f.Query)
 	if err != nil {
@@ -190,6 +221,17 @@ func (d *run) step(name, stage string, fn func() error) bool {
 	start := d.opt.Now()
 	err := fn()
 	return d.record(name, stage, d.opt.Now().Sub(start), err)
+}
+
+// stepNote is step for checks that describe what they found when they pass.
+func (d *run) stepNote(name, stage string, fn func() (string, error)) bool {
+	start := d.opt.Now()
+	note, err := fn()
+	ok := d.record(name, stage, d.opt.Now().Sub(start), err)
+	if ok && note != "" {
+		d.r.Checks[len(d.r.Checks)-1].Detail = note
+	}
+	return ok
 }
 
 func (d *run) record(name, stage string, took time.Duration, err error) bool {
