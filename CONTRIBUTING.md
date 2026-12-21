@@ -31,8 +31,11 @@ make fmt     # format
 
 ## Pull requests
 
-- `main` is protected: all changes go through a pull request with passing CI.
-- Keep PRs small and focused; squash merge is used.
+- `main` is protected: all changes go through a pull request with passing CI,
+  and commits must be signed.
+- Keep PRs focused, and split them into small commits that each do one thing
+  and build and pass tests on their own. PRs are merged with a merge commit,
+  so every commit is kept.
 - Write commit messages in the imperative ("Add SQLite source").
 
 By contributing you agree that your contribution is licensed under the
