@@ -146,9 +146,20 @@ What changes for an S3 source:
   `localhost`, and redirects are refused.
 
 The client uses the standard S3 API and AWS Signature Version 4, tested
-against AWS's published signing examples. **Not yet verified against a real
-provider**; if you run it against S3, R2, B2 or MinIO, please open an issue
-with the result.
+against AWS's published signing examples.
+
+**Verified against Cloudflare R2** (December 2026), with a read-only API
+token on a test bucket:
+
+| Test | Result |
+|---|---|
+| Exact `key` | PASS; downloaded SHA-256 matched the uploaded file |
+| `prefix` + `pattern` | PASS; picked the newest `.db`, ignored a newer `.sha256` |
+| Wrong secret | FAIL at `precheck.object` with 403 |
+| `-wal` object beside the backup | FAIL at `precheck.sidecar_files` |
+
+Not yet verified against AWS S3, Backblaze B2 or MinIO; if you run it against
+one of them, please open an issue with the result.
 
 ### The report
 
