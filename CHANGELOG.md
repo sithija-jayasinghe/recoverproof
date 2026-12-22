@@ -11,6 +11,13 @@ change the config or report format.
 
 - On Windows, `precheck.litestream` now fails with a clear message:
   Litestream publishes no Windows build.
+- The release workflow now runs the real Litestream end-to-end test (it
+  was skipped before), with the same pinned Litestream as CI.
+
+### Changed
+
+- A weekly workflow fails when a newer Litestream than the pinned one
+  used by CI is released.
 
 ## [0.2.0] - 2026-12-22
 
