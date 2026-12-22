@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"math"
 	"net/url"
 	"os"
 	"path"
@@ -517,6 +518,9 @@ func ParseDuration(s string) (time.Duration, error) {
 	v, err := time.ParseDuration(s)
 	if err != nil {
 		return 0, fmt.Errorf("invalid duration %q (use units such as 30s, 10m, 24h, 2d)", s)
+	}
+	if v > 0 && days > math.MaxInt64-v {
+		return 0, fmt.Errorf("invalid duration %q: too long", s)
 	}
 	return days + v, nil
 }

@@ -180,12 +180,16 @@ func TestSlackTextKeepsCheckNamesFromBecomingLinks(t *testing.T) {
 	t0 := time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)
 	r := report.New("app", "schedule", "v0.2.1", t0)
 	r.Add(report.Check{Name: "data.sql.no NULL `emails`", Status: report.Fail, Detail: "got 1, want 0"})
+	r.Add(report.Check{Name: "data.sql.odd", Status: report.Fail, Detail: "got `x"})
 	r.Add(report.Check{Name: "data.integrity", Status: report.Pass})
 	r.Finish(t0.Add(time.Minute))
 
 	text := SlackText(r)
 	if !strings.Contains(text, "\n• `data.sql.no NULL 'emails'`: got 1, want 0") {
 		t.Errorf("the failed check's name must be a code span:\n%s", text)
+	}
+	if !strings.Contains(text, "\n• `data.sql.odd`: got 'x") {
+		t.Errorf("a backtick in a detail must not open a code span:\n%s", text)
 	}
 	if strings.Contains(text, "data.integrity") {
 		t.Errorf("passed checks must not be listed:\n%s", text)
