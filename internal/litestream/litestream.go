@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -54,11 +55,21 @@ type Tool struct {
 // String describes the tool for reports.
 func (t Tool) String() string { return "litestream " + t.Version + " (" + t.Path + ")" }
 
+// goos is the operating system Recoverproof runs on; a variable so tests can
+// check the Windows refusal on any system.
+var goos = runtime.GOOS
+
+// ErrWindows is returned on Windows, which Litestream does not support.
+var ErrWindows = errors.New("litestream publishes no Windows build, so Litestream sources are not supported on Windows; run the drill on Linux or macOS, for example in WSL")
+
 var versionRe = regexp.MustCompile(`v?(\d+)\.(\d+)\.(\d+)`)
 
 // Find locates the program (a path, or a name looked up in PATH) and checks
-// its version.
+// its version. It fails on Windows, where Litestream does not run.
 func Find(ctx context.Context, binary string) (Tool, error) {
+	if goos == "windows" {
+		return Tool{}, ErrWindows
+	}
 	if binary == "" {
 		binary = "litestream"
 	}
