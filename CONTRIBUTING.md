@@ -16,7 +16,13 @@ Requires Go 1.27+ and Docker (for drill integration tests, later).
 make test    # tests with the race detector
 make check   # vet, golangci-lint, govulncheck
 make fmt     # format
+make fuzz    # run every fuzz test for 30s each (FUZZTIME=5m for longer)
 ```
+
+Parsers and anything that turns untrusted text into output (configs,
+timestamps, Slack messages) have Go fuzz tests. If fuzzing finds a
+failing input, keep the file it writes under `testdata/fuzz/` as a
+regression seed.
 
 ## Rules for changes
 
