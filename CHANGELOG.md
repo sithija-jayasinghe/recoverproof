@@ -15,7 +15,9 @@ change the config or report format.
   was skipped before), with the same pinned Litestream as CI.
 - Slack messages escape `&`, `<` and `>` in check names and details, so a
   check name can no longer mention a whole channel or add a link, and
-  long lines are no longer cut in the middle of a character.
+  long lines are no longer cut in the middle of a character. Failed
+  check names are shown as code, so Slack no longer turns a name such as
+  `data.sql.no ...` into a link.
 
 ### Changed
 
