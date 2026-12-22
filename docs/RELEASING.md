@@ -23,7 +23,8 @@ version (0.x.y) only fixes bugs.
    - runs the tests,
    - builds archives for Linux, macOS and Windows (amd64 and arm64) and a
      `SHA256SUMS` file,
-   - records GitHub build provenance for every archive,
+   - records GitHub build provenance for every archive, and attaches the
+     signed bundle as `recoverproof_X.Y.Z_provenance.sigstore.json`,
    - publishes the GitHub Release with the changelog entry as its notes.
 
 4. Check the release page, and verify one archive:

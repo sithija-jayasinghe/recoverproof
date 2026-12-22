@@ -73,6 +73,11 @@ sha256sum --ignore-missing -c SHA256SUMS      # macOS: shasum -a 256 --ignore-mi
 gh attestation verify recoverproof_0.2.1_linux_amd64.tar.gz --repo sithija-jayasinghe/recoverproof
 ```
 
+From the next release on, the signed provenance is also attached as
+`recoverproof_<version>_provenance.sigstore.json`; add
+`--bundle <that file>` to the `gh attestation verify` command to check
+against it instead of fetching it from GitHub.
+
 Or build it with Go 1.27+:
 
 ```sh
