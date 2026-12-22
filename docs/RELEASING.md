@@ -45,5 +45,7 @@ version (0.x.y) only fixes bugs.
   released. To update, take the new version and the checksum of
   `litestream-<version>-linux-x86_64.tar.gz` from the release's
   `checksums.txt`, change both lines in the script, and open a pull
-  request; CI then runs the real end-to-end test against it.
+  request; CI then runs the real end-to-end test against it. GitHub turns
+  scheduled workflows off after 60 days without activity in the
+  repository; if that happens, turn it back on in the Actions tab.
 - To try the build locally: `make dist VERSION=vX.Y.Z` (output in `dist/`).
