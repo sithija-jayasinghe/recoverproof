@@ -200,6 +200,9 @@ backups):
 
 - `precheck.litestream` finds the program and records its version in the
   report's `restore_tool` field.
+- Not on Windows: Litestream publishes no Windows build, so on Windows
+  `precheck.litestream` fails and says so. Run Litestream drills on Linux
+  or macOS, for example in WSL. Other sources are not affected.
 - For `s3://` replicas, credentials come from `AWS_ACCESS_KEY_ID` /
   `AWS_SECRET_ACCESS_KEY` (and `AWS_SESSION_TOKEN`), checked before
   anything runs. Litestream gets only those, a private `HOME` and cloud

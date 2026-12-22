@@ -7,6 +7,11 @@ change the config or report format.
 
 ## [Unreleased]
 
+### Fixed
+
+- On Windows, `precheck.litestream` now fails with a clear message:
+  Litestream publishes no Windows build.
+
 ## [0.2.0] - 2026-12-22
 
 Litestream replicas and notifications.
