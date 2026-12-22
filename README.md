@@ -213,9 +213,21 @@ backups):
   restored database's), and then checked like any other backup.
 
 Verified with the real `litestream` 0.5.21 against a file replica that was
-being written to while it replicated (this runs in CI). `s3://` replicas
-use Litestream's own S3 client and are not yet verified through
-Recoverproof. Give Litestream a read-only key: unlike Recoverproof's own S3
+being written to while it replicated (this runs in CI).
+
+**Verified against Cloudflare R2** (December 2026) with `litestream`
+0.5.21: a synthetic database was replicated to an `s3://` replica with a
+read-and-write token while rows were being written, and the drills ran
+with a separate read-only token scoped to the test bucket:
+
+| Test | Result |
+|---|---|
+| Drill on the `s3://` replica | PASS, 13/13 checks; the rows written during replication were restored |
+| Wrong secret | FAIL at `restore.litestream` with 403 |
+| Replica path with no backup | FAIL at `restore.litestream` |
+
+Not yet verified against AWS S3 or other S3-compatible providers for
+Litestream. Give Litestream a read-only key: unlike Recoverproof's own S3
 client, a drill cannot guarantee what another program does with it.
 
 ### The report
