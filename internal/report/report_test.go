@@ -66,7 +66,7 @@ func TestJSONHasEveryField(t *testing.T) {
 	if err := json.Unmarshal(buf.Bytes(), &m); err != nil {
 		t.Fatal(err)
 	}
-	for _, k := range []string{"tool", "version", "drill", "trigger", "started_at", "finished_at", "duration_seconds", "status", "source", "recovery", "checks", "errors"} {
+	for _, k := range []string{"tool", "version", "drill", "trigger", "started_at", "finished_at", "duration_seconds", "status", "source", "recovery", "checks", "errors", "notifications"} {
 		if _, ok := m[k]; !ok {
 			t.Errorf("field %q missing from JSON", k)
 		}

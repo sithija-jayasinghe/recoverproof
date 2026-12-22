@@ -31,6 +31,7 @@ type Config struct {
 	Checks  Checks   `yaml:"checks"`
 	Timeout Duration `yaml:"timeout"`
 	Report  Report   `yaml:"report"`
+	Notify  *Notify  `yaml:"notify"`
 }
 
 // Source says where the backup comes from: a local Path or an S3 object.
@@ -118,6 +119,27 @@ type Report struct {
 	Path string `yaml:"path"`
 }
 
+// Notify sends the drill result somewhere people will see it. Webhook URLs
+// are secrets (a Slack URL is its own password), so the config only names
+// the environment variables that hold them.
+type Notify struct {
+	// On is when to send: "failure" (the default) or "always".
+	On string `yaml:"on"`
+	// SlackWebhookEnv names the variable holding a Slack incoming webhook URL.
+	SlackWebhookEnv string `yaml:"slack_webhook_env"`
+	// WebhookURLEnv names the variable holding a URL that receives the full
+	// JSON report in a POST request.
+	WebhookURLEnv string `yaml:"webhook_url_env"`
+}
+
+// Notify "on" values.
+const (
+	NotifyOnFailure = "failure"
+	NotifyOnAlways  = "always"
+)
+
+var envName = regexp.MustCompile(`^[A-Z_][A-Z0-9_]{0,127}$`)
+
 const (
 	defaultTimeout    = 30 * time.Minute
 	defaultReportPath = "recoverproof-report.json"
@@ -144,8 +166,7 @@ func (c Checks) Count() int {
 
 // notYet lists keys from the planned format that this version does not run.
 var notYet = map[string]string{
-	"app":    "app drills (starting your app against the restored data) are planned for v0.3",
-	"notify": "notifications are planned for v0.2",
+	"app": "app drills (starting your app against the restored data) are planned for v0.3",
 }
 
 var drillName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,62}$`)
@@ -190,6 +211,9 @@ func Parse(data []byte) (*Config, error) {
 	}
 	if cfg.Report.Path == "" {
 		cfg.Report.Path = defaultReportPath
+	}
+	if cfg.Notify != nil && cfg.Notify.On == "" {
+		cfg.Notify.On = NotifyOnFailure
 	}
 	if cfg.Source.S3 != nil && cfg.Source.S3.MaxSize == 0 {
 		cfg.Source.S3.MaxSize = defaultMaxSize
@@ -267,6 +291,26 @@ func (c *Config) validate() error {
 	}
 	if c.Timeout < 0 {
 		add("timeout: must not be negative")
+	}
+	if n := c.Notify; n != nil {
+		switch n.On {
+		case "", NotifyOnFailure, NotifyOnAlways:
+		default:
+			add("notify.on: must be failure or always")
+		}
+		if n.SlackWebhookEnv == "" && n.WebhookURLEnv == "" {
+			add("notify: set slack_webhook_env or webhook_url_env (or remove notify)")
+		}
+		for key, v := range map[string]string{"slack_webhook_env": n.SlackWebhookEnv, "webhook_url_env": n.WebhookURLEnv} {
+			if v == "" {
+				continue
+			}
+			if strings.Contains(v, "://") {
+				add("notify.%s: give the name of an environment variable that holds the URL, not the URL itself (webhook URLs are secrets)", key)
+			} else if !envName.MatchString(v) {
+				add("notify.%s: must be an environment variable name such as RECOVERPROOF_SLACK_WEBHOOK", key)
+			}
+		}
 	}
 	return errors.Join(errs...)
 }
