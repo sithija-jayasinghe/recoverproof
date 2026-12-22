@@ -44,7 +44,16 @@ jobs:
             exit 1
           fi
 
+      - name: Install Litestream for the end-to-end test
+        # Same pinned version and checksum as CI, in the script.
+        run: |
+          bin="$(./scripts/install-litestream.sh "$RUNNER_TEMP/litestream")"
+          echo "RECOVERPROOF_TEST_LITESTREAM=$bin" >> "$GITHUB_ENV"
+
       - name: Test
+        env:
+          # Fail instead of skipping if Litestream is missing.
+          RECOVERPROOF_REQUIRE_LITESTREAM: "1"
         run: go test -race ./...
 
       - name: Build
