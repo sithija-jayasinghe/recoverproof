@@ -168,7 +168,8 @@ func describe(err error) string {
 }
 
 // SlackText is the one-message summary sent to Slack. It holds check names
-// and details, which never contain row data.
+// and details, which never contain row data. Text from the config or the
+// drill is escaped, so it cannot mention people (<!channel>) or add links.
 func SlackText(r *report.Report) string {
 	passed := 0
 	for _, c := range r.Checks {
@@ -181,9 +182,9 @@ func SlackText(r *report.Report) string {
 		icon = ":rotating_light:"
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s Recovery drill *%s*: *%s*, %d/%d checks passed", icon, r.Drill, r.Status, passed, len(r.Checks))
+	fmt.Fprintf(&b, "%s Recovery drill *%s*: *%s*, %d/%d checks passed", icon, slackEscape(r.Drill), r.Status, passed, len(r.Checks))
 	if r.Source.Path != "" {
-		fmt.Fprintf(&b, "\nBackup: `%s`", r.Source.Path)
+		fmt.Fprintf(&b, "\nBackup: `%s`", slackEscape(strings.ReplaceAll(r.Source.Path, "`", "'")))
 	}
 	const maxShown = 5
 	for i, e := range r.Errors {
@@ -191,10 +192,13 @@ func SlackText(r *report.Report) string {
 			fmt.Fprintf(&b, "\n• …and %d more", len(r.Errors)-maxShown)
 			break
 		}
-		fmt.Fprintf(&b, "\n• %s", truncate(e, 300))
+		fmt.Fprintf(&b, "\n• %s", slackEscape(truncate(e, 300)))
 	}
 	return b.String()
 }
+
+// slackEscape escapes the three characters Slack treats as markup.
+var slackEscape = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace
 
 func truncate(s string, n int) string {
 	if len(s) <= n {

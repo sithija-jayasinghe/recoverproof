@@ -148,3 +148,29 @@ func TestCheckURL(t *testing.T) {
 		}
 	}
 }
+
+func TestSlackTextEscapesMarkup(t *testing.T) {
+	t0 := time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)
+	r := report.New("<!channel> app & co", "schedule", "v0.2.1", t0)
+	r.Source.Path = "s3://b/`odd`<https://evil.example|x>.db"
+	r.Add(report.Check{Name: "data.sql.<@U123> rows", Status: report.Fail, Detail: "got 3, want <2 & >0"})
+	r.Finish(t0.Add(time.Minute))
+
+	text := SlackText(r)
+	for _, bad := range []string{"<!channel>", "<@U123>", "<https://", "`odd`", " & "} {
+		if strings.Contains(text, bad) {
+			t.Errorf("Slack text contains unescaped %q:\n%s", bad, text)
+		}
+	}
+	for _, want := range []string{"&lt;!channel&gt; app &amp; co", "&lt;@U123&gt;", "want &lt;2 &amp; &gt;0", "'odd'"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("Slack text missing %q:\n%s", want, text)
+		}
+	}
+	// Recoverproof's own markup is kept.
+	for _, want := range []string{":rotating_light:", "*FAIL*", "\n• "} {
+		if !strings.Contains(text, want) {
+			t.Errorf("Slack text lost its own markup %q:\n%s", want, text)
+		}
+	}
+}
