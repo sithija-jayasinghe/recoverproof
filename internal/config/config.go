@@ -43,7 +43,28 @@ type Source struct {
 	Path string `yaml:"path"`
 	// S3 is a backup in S3-compatible storage.
 	S3 *S3Source `yaml:"s3"`
+	// Litestream is a Litestream replica, restored with the litestream
+	// program.
+	Litestream *LitestreamSource `yaml:"litestream"`
 }
+
+// LitestreamSource is a Litestream replica. For s3:// replicas, credentials
+// are read from the environment at run time, like the s3 source.
+type LitestreamSource struct {
+	// URL is the replica: s3://bucket/path or file:///absolute/path.
+	URL string `yaml:"url"`
+	// Endpoint and Region are for s3:// replicas on S3-compatible storage.
+	Endpoint string `yaml:"endpoint"`
+	Region   string `yaml:"region"`
+	// Binary is the litestream program: a path, or a name found in PATH.
+	// Default "litestream".
+	Binary string `yaml:"binary"`
+	// MaxSize is the largest restored database accepted.
+	MaxSize Size `yaml:"max_size"`
+}
+
+// IsS3 reports whether the replica is in S3-compatible storage.
+func (l LitestreamSource) IsS3() bool { return strings.HasPrefix(l.URL, "s3://") }
 
 // S3Source is a backup object in S3-compatible storage. Credentials are not
 // part of the config: they are read from the environment at run time.
@@ -218,6 +239,9 @@ func Parse(data []byte) (*Config, error) {
 	if cfg.Source.S3 != nil && cfg.Source.S3.MaxSize == 0 {
 		cfg.Source.S3.MaxSize = defaultMaxSize
 	}
+	if cfg.Source.Litestream != nil && cfg.Source.Litestream.MaxSize == 0 {
+		cfg.Source.Litestream.MaxSize = defaultMaxSize
+	}
 	return &cfg, nil
 }
 
@@ -233,21 +257,31 @@ func (c *Config) validate() error {
 	case "sqlite":
 	case "":
 		add("source.type: required (supported: sqlite)")
-	case "litestream", "postgres", "mysql", "restic":
+	case "litestream":
+		add("source.type: use type: sqlite with a source.litestream block")
+	case "postgres", "mysql", "restic":
 		add("source.type: %q is not supported yet (supported: sqlite)", c.Source.Type)
 	default:
 		add("source.type: unknown type %q (supported: sqlite)", c.Source.Type)
 	}
 	hasPath := strings.TrimSpace(c.Source.Path) != ""
+	set := 0
+	for _, b := range []bool{hasPath, c.Source.S3 != nil, c.Source.Litestream != nil} {
+		if b {
+			set++
+		}
+	}
 	switch {
-	case hasPath && c.Source.S3 != nil:
-		add("source: set either path or s3, not both")
-	case !hasPath && c.Source.S3 == nil:
-		add("source: set path (a local file) or s3 (an object in S3-compatible storage)")
+	case set > 1:
+		add("source: set only one of path, s3 or litestream")
+	case set == 0:
+		add("source: set path (a local file), s3 (an object in S3-compatible storage) or litestream (a Litestream replica)")
 	case hasPath && strings.Contains(c.Source.Path, "://"):
 		add("source.path: must be a local file path; for S3 use the source.s3 block")
 	case c.Source.S3 != nil:
 		errs = append(errs, c.Source.S3.validate()...)
+	case c.Source.Litestream != nil:
+		errs = append(errs, c.Source.Litestream.validate()...)
 	}
 
 	ch := c.Checks
@@ -322,6 +356,45 @@ func (c *Config) resolvePaths(base string) {
 	if !filepath.IsAbs(c.Report.Path) {
 		c.Report.Path = filepath.Join(base, c.Report.Path)
 	}
+}
+
+func (l *LitestreamSource) validate() []error {
+	var errs []error
+	add := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
+	u, err := url.Parse(l.URL)
+	switch {
+	case l.URL == "":
+		add("source.litestream.url: required (s3://bucket/path or file:///absolute/path)")
+	case err != nil:
+		add("source.litestream.url: invalid URL")
+	case u.Scheme == "s3":
+		if u.Host == "" {
+			add("source.litestream.url: give the bucket, as in s3://bucket/path")
+		}
+		if strings.TrimSpace(l.Region) == "" {
+			add("source.litestream.region: required for s3:// replicas (for Cloudflare R2 use auto)")
+		}
+		if l.Endpoint != "" {
+			if e, err := url.Parse(l.Endpoint); err != nil {
+				add("source.litestream.endpoint: invalid URL")
+			} else if err := s3.CheckEndpoint(e); err != nil {
+				add("source.litestream.endpoint: %s", strings.TrimPrefix(err.Error(), "s3: "))
+			}
+		}
+	case u.Scheme == "file":
+		if u.Host != "" || !strings.HasPrefix(u.Path, "/") {
+			add("source.litestream.url: a file replica needs an absolute path, as in file:///var/backups/app")
+		}
+		if l.Endpoint != "" || l.Region != "" {
+			add("source.litestream: endpoint and region are only for s3:// replicas")
+		}
+	default:
+		add("source.litestream.url: %q replicas are not supported yet (supported: s3://, file://)", u.Scheme)
+	}
+	if u != nil && u.User != nil {
+		add("source.litestream.url: must not contain credentials; they are read from the environment")
+	}
+	return errs
 }
 
 func (s *S3Source) validate() []error {

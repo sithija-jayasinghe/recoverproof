@@ -59,6 +59,9 @@ func Run(ctx context.Context, cfg *config.Config, opt Options) *report.Report {
 	if cfg.Source.S3 != nil {
 		r.Source.Path = cfg.Source.S3.Location()
 	}
+	if cfg.Source.Litestream != nil {
+		r.Source.Path = cfg.Source.Litestream.URL
+	}
 	setTargets(r, cfg)
 
 	d := &run{cfg: cfg, opt: opt, r: r}
@@ -80,9 +83,12 @@ type fetchFunc func(dir string) (copyResult, bool)
 func (d *run) execute(ctx context.Context) {
 	// 1. Prechecks, which depend on where the backup is.
 	var fetch fetchFunc
-	if d.cfg.Source.S3 != nil {
+	switch {
+	case d.cfg.Source.S3 != nil:
 		fetch = d.prepareS3(ctx)
-	} else {
+	case d.cfg.Source.Litestream != nil:
+		fetch = d.prepareLitestream(ctx)
+	default:
 		fetch = d.prepareLocal(ctx)
 	}
 	if fetch == nil {

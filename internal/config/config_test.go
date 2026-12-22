@@ -85,11 +85,20 @@ func TestParseRejects(t *testing.T) {
 		{"notify bad on", base + "checks: {integrity: true}\nnotify: {on: sometimes, slack_webhook_env: X}\n", "must be failure or always"},
 		{"notify url instead of env name", base + "checks: {integrity: true}\nnotify: {slack_webhook_env: 'https://hooks.slack.com/services/T/B/x'}\n", "not the URL itself"},
 		{"notify bad env name", base + "checks: {integrity: true}\nnotify: {webhook_url_env: my-hook}\n", "environment variable name"},
-		{"litestream not built yet", "drill: d\nsource: {type: litestream, path: x}\n", `"litestream" is not supported yet`},
+		{"litestream as a type", "drill: d\nsource: {type: litestream, path: x}\n", "use type: sqlite with a source.litestream block"},
+		{"litestream and path", "drill: d\nsource: {type: sqlite, path: x.db, litestream: {url: 'file:///b'}}\n", "only one of path, s3 or litestream"},
+		{"litestream no url", "drill: d\nsource: {type: sqlite, litestream: {binary: litestream}}\n", "url: required"},
+		{"litestream s3 no region", "drill: d\nsource: {type: sqlite, litestream: {url: 's3://b/app'}}\n", "region: required"},
+		{"litestream s3 no bucket", "drill: d\nsource: {type: sqlite, litestream: {url: 's3:///app', region: auto}}\n", "give the bucket"},
+		{"litestream http endpoint", "drill: d\nsource: {type: sqlite, litestream: {url: 's3://b/app', region: auto, endpoint: 'http://s3.example.com'}}\n", "must use https"},
+		{"litestream relative file", "drill: d\nsource: {type: sqlite, litestream: {url: 'file://backups/app'}}\n", "absolute path"},
+		{"litestream file with region", "drill: d\nsource: {type: sqlite, litestream: {url: 'file:///b', region: auto}}\n", "only for s3://"},
+		{"litestream gcs", "drill: d\nsource: {type: sqlite, litestream: {url: 'gs://b/app'}}\n", `"gs" replicas are not supported yet`},
+		{"litestream creds in url", "drill: d\nsource: {type: sqlite, litestream: {url: 's3://key:secret@b/app', region: auto}}\n", "must not contain credentials"},
 		{"unknown source type", "drill: d\nsource: {type: oracle, path: x}\n", "unknown type"},
 		{"remote path", "drill: d\nsource: {type: sqlite, path: 's3://b/x.db'}\n", "for S3 use the source.s3 block"},
-		{"missing path", "drill: d\nsource: {type: sqlite}\n", "set path (a local file) or s3"},
-		{"path and s3", "drill: d\nsource: {type: sqlite, path: x.db, s3: {region: auto, bucket: b, key: k}}\n", "either path or s3, not both"},
+		{"missing path", "drill: d\nsource: {type: sqlite}\n", "set path (a local file), s3"},
+		{"path and s3", "drill: d\nsource: {type: sqlite, path: x.db, s3: {region: auto, bucket: b, key: k}}\n", "only one of path, s3 or litestream"},
 		{"s3 no region", "drill: d\nsource: {type: sqlite, s3: {bucket: b, key: k}}\n", "region: required"},
 		{"s3 no bucket", "drill: d\nsource: {type: sqlite, s3: {region: auto, key: k}}\n", "bucket: required"},
 		{"s3 key and prefix", "drill: d\nsource: {type: sqlite, s3: {region: auto, bucket: b, key: k, prefix: p/}}\n", "either key or prefix"},
@@ -143,6 +152,20 @@ func TestExamplesLoad(t *testing.T) {
 		if _, err := Load(f); err != nil {
 			t.Errorf("%s: %v", f, err)
 		}
+	}
+}
+
+func TestParseLitestreamSource(t *testing.T) {
+	c, err := Parse([]byte("drill: d\nsource:\n  type: sqlite\n  litestream:\n    url: s3://backups/app\n    endpoint: https://acc.r2.cloudflarestorage.com\n    region: auto\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := c.Source.Litestream
+	if !l.IsS3() || l.MaxSize != defaultMaxSize || l.Binary != "" {
+		t.Fatalf("unexpected litestream source: %+v", l)
+	}
+	if c, err = Parse([]byte("drill: d\nsource: {type: sqlite, litestream: {url: 'file:///var/backups/app', binary: /opt/litestream}}\n")); err != nil || c.Source.Litestream.IsS3() {
+		t.Fatalf("file replica: %v %+v", err, c)
 	}
 }
 
