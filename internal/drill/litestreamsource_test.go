@@ -141,7 +141,11 @@ func TestLitestreamFailures(t *testing.T) {
 func TestLitestreamMissingProgram(t *testing.T) {
 	cfg := litestreamConfig(filepath.Join(t.TempDir(), "no-such-litestream"), "file:///b")
 	r, _ := runS3(t, cfg, goodEnv)
-	if c := check(t, r, "precheck.litestream"); c.Status != report.Fail || !strings.Contains(c.Detail, "not found") {
-		t.Fatalf("precheck.litestream: %s %q", c.Status, c.Detail)
+	want := "not found"
+	if runtime.GOOS == "windows" {
+		want = "not supported on Windows"
+	}
+	if c := check(t, r, "precheck.litestream"); c.Status != report.Fail || !strings.Contains(c.Detail, want) {
+		t.Fatalf("precheck.litestream: %s %q, want FAIL containing %q", c.Status, c.Detail, want)
 	}
 }
