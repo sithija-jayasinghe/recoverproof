@@ -7,6 +7,19 @@ change the config or report format.
 
 ## [Unreleased]
 
+### Fixed
+
+- A duration so long it overflowed (such as `65535d2562047h`) is now
+  refused as too long, instead of being rejected as negative.
+- A backtick in a check's detail no longer breaks the Slack message.
+
+### Changed
+
+- Releases attach their signed build provenance as
+  `recoverproof_<version>_provenance.sigstore.json`.
+- Fuzz tests for the config, timestamps and Slack message (`make fuzz`).
+- The security policy gives the reporting link and disclosure timelines.
+
 ## [0.2.1] - 2026-12-22
 
 Fixes found after 0.2.0, and the Litestream `s3://` source verified
