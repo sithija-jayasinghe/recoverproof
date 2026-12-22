@@ -70,7 +70,7 @@ check it, and put `recoverproof` on your `PATH`:
 sha256sum --ignore-missing -c SHA256SUMS      # macOS: shasum -a 256 --ignore-missing -c SHA256SUMS
 
 # Check it was built by this repository's release workflow (GitHub CLI)
-gh attestation verify recoverproof_0.1.0_linux_amd64.tar.gz --repo sithija-jayasinghe/recoverproof
+gh attestation verify recoverproof_0.2.1_linux_amd64.tar.gz --repo sithija-jayasinghe/recoverproof
 ```
 
 Or build it with Go 1.27+:
