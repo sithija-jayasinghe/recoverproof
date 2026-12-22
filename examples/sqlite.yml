@@ -37,3 +37,10 @@ timeout: 10m
 report:
   # Written for passing and failing drills. Default recoverproof-report.json.
   path: ./recoverproof-report.json
+
+# Optional: send the result to Slack and/or a webhook. The config names the
+# environment variables that hold the URLs, never the URLs themselves.
+# notify:
+#   on: failure                                   # or always
+#   slack_webhook_env: RECOVERPROOF_SLACK_WEBHOOK
+#   webhook_url_env: RECOVERPROOF_WEBHOOK_URL

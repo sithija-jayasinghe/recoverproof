@@ -185,12 +185,36 @@ location, size and SHA-256 (and ETag for S3), the RPO and RTO evidence, and
 each check with its result.
 It never holds row data: text results of your queries are not shown.
 
+### Notifications
+
+Send the result to Slack, to any webhook, or both:
+
+```yaml
+notify:
+  on: failure                                   # or always (default: failure)
+  slack_webhook_env: RECOVERPROOF_SLACK_WEBHOOK # Slack incoming webhook
+  webhook_url_env: RECOVERPROOF_WEBHOOK_URL     # receives the full JSON report
+```
+
+Webhook URLs are secrets (anyone with a Slack webhook URL can post to the
+channel), so the config only names the **environment variables** that hold
+them; a URL written in the config is rejected. URLs must use `https` (plain
+`http` only for `localhost`), and they never appear in errors or reports.
+
+- Slack gets a one-line summary with the failed checks; the webhook gets
+  the whole report as JSON in a `POST`.
+- With `on: failure`, a passing drill is recorded as `skipped`.
+- Each notification's outcome is in the report's `notifications` field.
+- A notification that cannot be delivered (unset variable, refused URL,
+  error after one retry) makes the run exit `1`, even if the drill passed,
+  so a broken alert is never silent.
+
 ### Exit codes
 
 | Code | Meaning |
 |---|---|
 | `0` | The drill passed and the report was written |
-| `1` | The drill failed, or its report could not be written |
+| `1` | The drill failed, or its report or a notification could not be delivered |
 | `2` | Bad arguments or an invalid config |
 
 The config is checked strictly: unknown keys and features that are not built
@@ -209,7 +233,7 @@ run.
 
 **v0.2: Litestream and notifications**
 - [ ] Litestream source (`litestream restore` into the sandbox)
-- [ ] Slack and webhook notifications
+- [x] Slack and webhook notifications
 
 **v0.3: whole-app drill**
 - [ ] Restore files and volumes alongside the database

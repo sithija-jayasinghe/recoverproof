@@ -7,6 +7,19 @@ change the config or report format.
 
 ## [Unreleased]
 
+### Added
+
+- Notifications: send the result to a Slack incoming webhook (a summary)
+  and/or any webhook (the full JSON report), on failure or always. The
+  config names environment variables that hold the URLs; URLs never appear
+  in errors or reports. A failed notification makes the run exit 1.
+
+### Changed
+
+- The report has a new `notifications` field with each notification's
+  outcome (sent, skipped or failed).
+- CI cross-builds every release target on each pull request.
+
 ## [0.1.0] - 2026-12-21
 
 First release: recovery drills for SQLite backups.
