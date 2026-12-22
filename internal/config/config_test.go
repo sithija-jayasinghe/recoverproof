@@ -81,7 +81,10 @@ func TestParseRejects(t *testing.T) {
 		{"unknown key", base + "checks: {integrity: true}\nextra: 1\n", "field extra not found"},
 		{"unknown nested key", base + "checks: {integrty: true}\n", "field integrty not found"},
 		{"app not built yet", base + "app: {services: [web]}\n", `"app" is not supported yet`},
-		{"notify not built yet", base + "notify: {slack_webhook_env: X}\n", `"notify" is not supported yet`},
+		{"notify without targets", base + "checks: {integrity: true}\nnotify: {on: always}\n", "set slack_webhook_env or webhook_url_env"},
+		{"notify bad on", base + "checks: {integrity: true}\nnotify: {on: sometimes, slack_webhook_env: X}\n", "must be failure or always"},
+		{"notify url instead of env name", base + "checks: {integrity: true}\nnotify: {slack_webhook_env: 'https://hooks.slack.com/services/T/B/x'}\n", "not the URL itself"},
+		{"notify bad env name", base + "checks: {integrity: true}\nnotify: {webhook_url_env: my-hook}\n", "environment variable name"},
 		{"litestream not built yet", "drill: d\nsource: {type: litestream, path: x}\n", `"litestream" is not supported yet`},
 		{"unknown source type", "drill: d\nsource: {type: oracle, path: x}\n", "unknown type"},
 		{"remote path", "drill: d\nsource: {type: sqlite, path: 's3://b/x.db'}\n", "for S3 use the source.s3 block"},
@@ -117,6 +120,29 @@ func TestParseRejects(t *testing.T) {
 				t.Fatalf("error %q does not contain %q", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+func TestParseNotify(t *testing.T) {
+	c, err := Parse([]byte("drill: d\nsource: {type: sqlite, path: x.db}\nnotify:\n  slack_webhook_env: RECOVERPROOF_SLACK_WEBHOOK\n  webhook_url_env: HOOK_2\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Notify.On != NotifyOnFailure || c.Notify.SlackWebhookEnv != "RECOVERPROOF_SLACK_WEBHOOK" || c.Notify.WebhookURLEnv != "HOOK_2" {
+		t.Fatalf("unexpected notify config: %+v", c.Notify)
+	}
+}
+
+// Every example config must keep loading, so a release never breaks them.
+func TestExamplesLoad(t *testing.T) {
+	files, err := filepath.Glob("../../examples/*.yml")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no example configs found: %v", err)
+	}
+	for _, f := range files {
+		if _, err := Load(f); err != nil {
+			t.Errorf("%s: %v", f, err)
+		}
 	}
 }
 

@@ -5,6 +5,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -123,6 +125,109 @@ func TestReportWriteFailureFailsRun(t *testing.T) {
 	if !strings.Contains(errOut.String(), "report could not be written") {
 		t.Errorf("unexpected stderr: %q", errOut.String())
 	}
+}
+
+func TestNotifications(t *testing.T) {
+	var slackHits, hookHits int
+	var hookBody map[string]any
+	slack := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		slackHits++
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer slack.Close()
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hookHits++
+		_ = json.NewDecoder(r.Body).Decode(&hookBody)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer hook.Close()
+	denied := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer denied.Close()
+
+	notifyBlock := "notify:\n  on: %s\n  slack_webhook_env: TEST_SLACK_URL\n  webhook_url_env: TEST_HOOK_URL\n"
+	type result struct {
+		Status        string
+		Notifications []struct{ Target, Status, Detail string }
+	}
+	run := func(t *testing.T, checks, on, slackURL, hookURL string) (int, result, string) {
+		t.Helper()
+		t.Setenv("TEST_SLACK_URL", slackURL)
+		t.Setenv("TEST_HOOK_URL", hookURL)
+		dir, cfg := setup(t, checks+strings.Replace(notifyBlock, "%s", on, 1))
+		var out, errOut bytes.Buffer
+		code := run(context.Background(), []string{"drill", "--config", cfg}, &out, &errOut)
+		var res result
+		data, err := os.ReadFile(filepath.Join(dir, "recoverproof-report.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(data, &res); err != nil {
+			t.Fatal(err)
+		}
+		return code, res, errOut.String()
+	}
+	pass, fail := "  min_rows:\n    leads: 1\n", "  min_rows:\n    leads: 50\n"
+
+	t.Run("failure is sent to both", func(t *testing.T) {
+		slackHits, hookHits = 0, 0
+		code, res, _ := run(t, fail, "failure", slack.URL, hook.URL)
+		if code != exitDrillFail || slackHits != 1 || hookHits != 1 {
+			t.Fatalf("exit %d, slack %d, webhook %d", code, slackHits, hookHits)
+		}
+		if hookBody["status"] != "FAIL" {
+			t.Errorf("webhook should get the failed report: %v", hookBody["status"])
+		}
+		for _, n := range res.Notifications {
+			if n.Status != "sent" {
+				t.Errorf("%s: %s %q", n.Target, n.Status, n.Detail)
+			}
+		}
+	})
+	t.Run("pass is skipped when on is failure", func(t *testing.T) {
+		slackHits, hookHits = 0, 0
+		code, res, _ := run(t, pass, "failure", slack.URL, hook.URL)
+		if code != exitOK || slackHits+hookHits != 0 {
+			t.Fatalf("exit %d, sent %d", code, slackHits+hookHits)
+		}
+		if len(res.Notifications) != 2 || res.Notifications[0].Status != "skipped" {
+			t.Errorf("skips must be recorded: %+v", res.Notifications)
+		}
+	})
+	t.Run("pass is sent when on is always", func(t *testing.T) {
+		slackHits, hookHits = 0, 0
+		if code, _, _ := run(t, pass, "always", slack.URL, hook.URL); code != exitOK || slackHits != 1 || hookHits != 1 {
+			t.Fatalf("exit %d, slack %d, webhook %d", code, slackHits, hookHits)
+		}
+	})
+	t.Run("failed notification fails a passing drill", func(t *testing.T) {
+		code, res, stderr := run(t, pass, "always", denied.URL+"/secret-path-abc", hook.URL)
+		if code != exitDrillFail {
+			t.Fatalf("exit %d, want %d", code, exitDrillFail)
+		}
+		if res.Status != "PASS" {
+			t.Errorf("the drill's own status must stay PASS, got %s", res.Status)
+		}
+		if !strings.Contains(stderr, "slack notification failed: server answered 403") {
+			t.Errorf("unexpected stderr: %q", stderr)
+		}
+		if strings.Contains(stderr, "secret-path-abc") {
+			t.Error("webhook URL leaked to stderr")
+		}
+	})
+	t.Run("unset variable is a failure", func(t *testing.T) {
+		code, res, _ := run(t, pass, "always", "", hook.URL)
+		if code != exitDrillFail || res.Notifications[0].Detail != "TEST_SLACK_URL is not set" {
+			t.Fatalf("exit %d, notifications %+v", code, res.Notifications)
+		}
+	})
+	t.Run("plain http to another host is refused", func(t *testing.T) {
+		code, res, _ := run(t, pass, "always", "http://hooks.example.com/x", hook.URL)
+		if code != exitDrillFail || !strings.Contains(res.Notifications[0].Detail, "https") {
+			t.Fatalf("exit %d, notifications %+v", code, res.Notifications)
+		}
+	})
 }
 
 func TestInvalidConfigExitsTwo(t *testing.T) {

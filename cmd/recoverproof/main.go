@@ -16,6 +16,7 @@ import (
 
 	"github.com/sithija-jayasinghe/recoverproof/internal/config"
 	"github.com/sithija-jayasinghe/recoverproof/internal/drill"
+	"github.com/sithija-jayasinghe/recoverproof/internal/notify"
 	"github.com/sithija-jayasinghe/recoverproof/internal/report"
 	"github.com/sithija-jayasinghe/recoverproof/internal/version"
 )
@@ -23,7 +24,7 @@ import (
 // Exit codes.
 const (
 	exitOK        = 0 // the drill passed and the report was written
-	exitDrillFail = 1 // the drill failed, or its report could not be written
+	exitDrillFail = 1 // the drill failed, or its report or a notification could not be delivered
 	exitUsage     = 2 // bad arguments or an invalid config file
 )
 
@@ -35,7 +36,8 @@ Usage:
   recoverproof version                 Print the version
   recoverproof help                    Show this help
 
-Exit codes: 0 passed, 1 drill failed, 2 usage or config error.
+Exit codes: 0 passed, 1 drill failed (or a report or notification failed),
+2 usage or config error.
 `
 
 var triggerName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,31}$`)
@@ -102,11 +104,49 @@ func runDrill(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		Trigger: *trigger,
 		Now:     time.Now,
 	})
+	r.Notifications = sendNotifications(ctx, cfg.Notify, r, newSender())
 	return finish(r, cfg.Report.Path, stdout, stderr)
 }
 
+// newSender is replaced in tests.
+var newSender = notify.New
+
+// sendNotifications sends the result to each configured target and records
+// what happened. A target whose URL variable is unset is a failure.
+func sendNotifications(ctx context.Context, n *config.Notify, r *report.Report, s *notify.Sender) []report.Notification {
+	out := []report.Notification{}
+	if n == nil {
+		return out
+	}
+	targets := []struct{ kind, env string }{
+		{"slack", n.SlackWebhookEnv},
+		{"webhook", n.WebhookURLEnv},
+	}
+	for _, t := range targets {
+		if t.env == "" {
+			continue
+		}
+		res := report.Notification{Target: t.kind}
+		switch u := os.Getenv(t.env); {
+		case r.Passed() && n.On == config.NotifyOnFailure:
+			res.Status, res.Detail = report.NotifySkipped, "the drill passed and notify.on is failure"
+		case u == "":
+			res.Status, res.Detail = report.NotifyFailed, t.env+" is not set"
+		default:
+			if err := s.Send(ctx, notify.Target{Kind: t.kind, URL: u}, r); err != nil {
+				res.Status, res.Detail = report.NotifyFailed, err.Error()
+			} else {
+				res.Status, res.Detail = report.NotifySent, "ok"
+			}
+		}
+		out = append(out, res)
+	}
+	return out
+}
+
 // finish writes the report and prints a one-line summary. A report that
-// cannot be written fails the run, even if the drill passed.
+// cannot be written, or a notification that failed, fails the run even if
+// the drill passed.
 func finish(r *report.Report, path string, stdout, stderr io.Writer) int {
 	passed := 0
 	for _, c := range r.Checks {
@@ -121,11 +161,18 @@ func finish(r *report.Report, path string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "recoverproof: %s %s, %d/%d checks passed, restore %.2fs, report: %s\n",
 		r.Status, r.Drill, passed, len(r.Checks), r.Recovery.RestoreSeconds, path)
+	code := exitOK
 	if !r.Passed() {
 		for _, e := range r.Errors {
 			fmt.Fprintf(stderr, "  - %s\n", e)
 		}
-		return exitDrillFail
+		code = exitDrillFail
 	}
-	return exitOK
+	for _, n := range r.Notifications {
+		if n.Status == report.NotifyFailed {
+			fmt.Fprintf(stderr, "recoverproof: %s notification failed: %s\n", n.Target, n.Detail)
+			code = exitDrillFail
+		}
+	}
+	return code
 }

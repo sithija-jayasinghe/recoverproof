@@ -65,6 +65,22 @@ type Recovery struct {
 	RPOMet           *bool    `json:"rpo_met"`
 }
 
+// Notification is the outcome of sending the result somewhere.
+type Notification struct {
+	// Target is "slack" or "webhook".
+	Target string `json:"target"`
+	// Status is "sent", "failed" or "skipped".
+	Status string `json:"status"`
+	Detail string `json:"detail"`
+}
+
+// Notification statuses.
+const (
+	NotifySent    = "sent"
+	NotifyFailed  = "failed"
+	NotifySkipped = "skipped"
+)
+
 // Report is the evidence record for one drill run.
 type Report struct {
 	Tool       string   `json:"tool"`
@@ -81,6 +97,9 @@ type Report struct {
 	// Errors lists every failed check as "name: detail", so a failure can be
 	// read without scanning all checks.
 	Errors []string `json:"errors"`
+	// Notifications records each notification and whether it was sent. It
+	// is filled in after sending, so a webhook receives it empty.
+	Notifications []Notification `json:"notifications"`
 
 	started time.Time
 }
@@ -89,15 +108,16 @@ type Report struct {
 func New(drill, trigger, version string, now time.Time) *Report {
 	now = now.UTC()
 	return &Report{
-		Tool:      "recoverproof",
-		Version:   version,
-		Drill:     drill,
-		Trigger:   trigger,
-		StartedAt: now.Format(TimeFormat),
-		Status:    Fail,
-		Checks:    []Check{},
-		Errors:    []string{},
-		started:   now,
+		Tool:          "recoverproof",
+		Version:       version,
+		Drill:         drill,
+		Trigger:       trigger,
+		StartedAt:     now.Format(TimeFormat),
+		Status:        Fail,
+		Checks:        []Check{},
+		Errors:        []string{},
+		Notifications: []Notification{},
+		started:       now,
 	}
 }
 
