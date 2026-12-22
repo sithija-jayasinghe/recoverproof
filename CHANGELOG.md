@@ -18,6 +18,8 @@ change the config or report format.
 
 - A weekly workflow fails when a newer Litestream than the pinned one
   used by CI is released.
+- The README records the Litestream source verified against `s3://`
+  replicas in Cloudflare R2 (Litestream 0.5.21, read-only token).
 
 ## [0.2.0] - 2026-12-22
 
