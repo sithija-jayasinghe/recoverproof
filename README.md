@@ -11,9 +11,10 @@ sandbox, starts your app against them, checks that the app really works, and
 writes an evidence report. It also checks that your backups are safe from the
 people and systems that write them.
 
-> Status: **v0.1, early.** SQLite drills from a local file or S3-compatible
-> storage work today. Litestream, notifications, app drills and backup
-> security checks are on the [roadmap](#roadmap). Before 1.0, the config and
+> Status: **v0.2, early.** SQLite drills from a local file, S3-compatible
+> storage or a Litestream replica work today, with Slack and webhook
+> notifications. App drills and backup security checks are on the
+> [roadmap](#roadmap). Before 1.0, the config and
 > report formats may change between minor versions; see the
 > [changelog](CHANGELOG.md).
 
@@ -268,7 +269,7 @@ run.
 - [x] JSON evidence report
 - [x] SQLite source from S3-compatible storage (S3, R2, B2, MinIO)
 
-**v0.2: Litestream and notifications**
+**v0.2: Litestream and notifications** (released)
 - [x] Litestream source (`litestream restore` into the sandbox)
 - [x] Slack and webhook notifications
 

@@ -7,13 +7,16 @@ change the config or report format.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-22
+
+Litestream replicas and notifications.
+
 ### Added
 
 - Notifications: send the result to a Slack incoming webhook (a summary)
   and/or any webhook (the full JSON report), on failure or always. The
   config names environment variables that hold the URLs; URLs never appear
   in errors or reports. A failed notification makes the run exit 1.
-
 - Litestream source: `source.litestream` restores an `s3://` or `file://`
   Litestream replica with the installed `litestream` program (0.5 or
   newer), with an allowlisted environment and no secrets on disk, then
@@ -60,5 +63,6 @@ First release: recovery drills for SQLite backups.
   (http only for localhost), refuses redirects and pins downloads to the
   object's ETag.
 
-[Unreleased]: https://github.com/sithija-jayasinghe/recoverproof/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/sithija-jayasinghe/recoverproof/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/sithija-jayasinghe/recoverproof/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/sithija-jayasinghe/recoverproof/releases/tag/v0.1.0
