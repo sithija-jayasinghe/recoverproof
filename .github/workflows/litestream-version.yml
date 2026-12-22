@@ -1,0 +1,37 @@
+name: Litestream version
+
+# CI and releases test against a pinned Litestream (scripts/install-litestream.sh)
+# that Dependabot cannot update. This fails, and GitHub emails the
+# maintainer, when Litestream has published a newer release.
+
+on:
+  schedule:
+    - cron: "17 6 * * 1" # Mondays 06:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare the pinned version with the latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pinned="$(sed -n 's/^LITESTREAM_VERSION=//p' scripts/install-litestream.sh)"
+          latest="$(gh api repos/benbjohnson/litestream/releases/latest --jq .tag_name)"
+          latest="${latest#v}"
+          if [[ -z "$pinned" || -z "$latest" ]]; then
+            echo "::error::could not read the versions (pinned '$pinned', latest '$latest')"
+            exit 1
+          fi
+          echo "pinned $pinned, latest $latest"
+          if [[ "$pinned" != "$latest" ]]; then
+            echo "::error::Litestream $latest is out; CI pins $pinned. Update scripts/install-litestream.sh (see docs/RELEASING.md)."
+            exit 1
+          fi
