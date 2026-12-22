@@ -1,0 +1,39 @@
+# A SQLite recovery drill on a Litestream replica.
+#
+# Needs the litestream program (0.5 or newer): https://litestream.io/install/
+# For s3:// replicas, credentials come only from the environment (use a
+# read-only key):
+#   export AWS_ACCESS_KEY_ID=...
+#   export AWS_SECRET_ACCESS_KEY=...
+# Run: recoverproof drill --config examples/sqlite-litestream.yml
+drill: example-app-litestream
+
+source:
+  type: sqlite
+  litestream:
+    # The replica URL, as in your litestream.yml. For a local replica use
+    # file:///absolute/path instead and leave out endpoint and region.
+    url: s3://my-backups/app
+    # Leave out for AWS S3. For R2: https://<account-id>.r2.cloudflarestorage.com
+    endpoint: https://ACCOUNT_ID.r2.cloudflarestorage.com
+    region: auto
+    # The litestream program. Default: litestream from PATH.
+    # binary: /usr/local/bin/litestream
+    # The largest restored database accepted. Default 10GiB.
+    max_size: 2GiB
+
+checks:
+  integrity: true
+  foreign_keys: true
+  min_rows:
+    leads: 1
+  freshness:
+    query: SELECT MAX(created_at) FROM leads
+    max_age: 1d
+  # For Litestream this includes downloading and replaying the replica.
+  restore_time_target: 15m
+
+timeout: 30m
+
+report:
+  path: ./recoverproof-report.json

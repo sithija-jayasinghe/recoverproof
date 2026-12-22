@@ -177,6 +177,43 @@ token on a test bucket:
 Not yet verified against AWS S3, Backblaze B2 or MinIO; if you run it against
 one of them, please open an issue with the result.
 
+### Litestream replicas
+
+If you back up SQLite with [Litestream](https://litestream.io), point the
+drill at the replica (see
+[`examples/sqlite-litestream.yml`](examples/sqlite-litestream.yml)):
+
+```yaml
+source:
+  type: sqlite
+  litestream:
+    url: s3://my-backups/app          # or file:///var/backups/app
+    endpoint: https://<account-id>.r2.cloudflarestorage.com   # S3-compatible only
+    region: auto
+    # binary: /usr/local/bin/litestream   # default: litestream from PATH
+```
+
+Recoverproof doesn't read Litestream's backup format itself; it runs the
+`litestream` program you installed (0.5 or newer, which also restores 0.3
+backups):
+
+- `precheck.litestream` finds the program and records its version in the
+  report's `restore_tool` field.
+- For `s3://` replicas, credentials come from `AWS_ACCESS_KEY_ID` /
+  `AWS_SECRET_ACCESS_KEY` (and `AWS_SESSION_TOKEN`), checked before
+  anything runs. Litestream gets only those, a private `HOME` and cloud
+  metadata lookups switched off: no other variables, no `~/.aws` files.
+  The generated Litestream config contains no secrets.
+- `restore.litestream` restores into the sandbox; the restored database is
+  size-checked against `max_size`, hashed (the report's `sha256` is the
+  restored database's), and then checked like any other backup.
+
+Verified with the real `litestream` 0.5.21 against a file replica that was
+being written to while it replicated (this runs in CI). `s3://` replicas
+use Litestream's own S3 client and are not yet verified through
+Recoverproof. Give Litestream a read-only key: unlike Recoverproof's own S3
+client, a drill cannot guarantee what another program does with it.
+
 ### The report
 
 A JSON report is written for every drill, passed or failed. Every field is
@@ -232,7 +269,7 @@ run.
 - [x] SQLite source from S3-compatible storage (S3, R2, B2, MinIO)
 
 **v0.2: Litestream and notifications**
-- [ ] Litestream source (`litestream restore` into the sandbox)
+- [x] Litestream source (`litestream restore` into the sandbox)
 - [x] Slack and webhook notifications
 
 **v0.3: whole-app drill**

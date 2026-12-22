@@ -51,6 +51,10 @@ type Source struct {
 	// ETag is the object's ETag for S3 sources, empty for local files. It
 	// is an identifier, not a checksum.
 	ETag string `json:"etag"`
+	// RestoreTool is the program that restored the backup, such as
+	// "litestream 0.5.21 (/usr/local/bin/litestream)", empty when
+	// Recoverproof restored it itself.
+	RestoreTool string `json:"restore_tool"`
 }
 
 // Recovery holds the recovery point (RPO) and recovery time (RTO) evidence.

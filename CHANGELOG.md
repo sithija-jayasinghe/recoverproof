@@ -14,11 +14,19 @@ change the config or report format.
   config names environment variables that hold the URLs; URLs never appear
   in errors or reports. A failed notification makes the run exit 1.
 
+- Litestream source: `source.litestream` restores an `s3://` or `file://`
+  Litestream replica with the installed `litestream` program (0.5 or
+  newer), with an allowlisted environment and no secrets on disk, then
+  checks it like any other backup.
+
 ### Changed
 
+- The report has a new `source.restore_tool` field (the program and
+  version that restored the backup, for Litestream).
 - The report has a new `notifications` field with each notification's
   outcome (sent, skipped or failed).
-- CI cross-builds every release target on each pull request.
+- CI cross-builds every release target on each pull request, and runs a
+  real Litestream end-to-end test.
 
 ## [0.1.0] - 2026-12-21
 
