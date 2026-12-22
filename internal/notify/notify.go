@@ -192,7 +192,7 @@ func SlackText(r *report.Report) string {
 	var failed []string
 	for _, c := range r.Checks {
 		if c.Status != report.Pass {
-			failed = append(failed, fmt.Sprintf("`%s`: %s", slackCode(c.Name), slackEscape(truncate(c.Detail, 300))))
+			failed = append(failed, fmt.Sprintf("`%s`: %s", slackCode(c.Name), slackCode(truncate(c.Detail, 300))))
 		}
 	}
 	if len(r.Checks) == 0 {
@@ -209,8 +209,8 @@ func SlackText(r *report.Report) string {
 	return b.String()
 }
 
-// slackCode prepares text for a code span: escaped, with no backtick that
-// would end the span early.
+// slackCode escapes text and replaces backticks, so it cannot open or close
+// a code span.
 func slackCode(s string) string {
 	return slackEscape(strings.ReplaceAll(s, "`", "'"))
 }
