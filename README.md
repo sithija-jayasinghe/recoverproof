@@ -254,8 +254,11 @@ channel), so the config only names the **environment variables** that hold
 them; a URL written in the config is rejected. URLs must use `https` (plain
 `http` only for `localhost`), and they never appear in errors or reports.
 
-- Slack gets a one-line summary with the failed checks; the webhook gets
-  the whole report as JSON in a `POST`.
+- Slack gets a short summary with the failed checks; the webhook gets
+  the whole report as JSON in a `POST`. Text from your config is escaped,
+  and check names are shown as code, so they can't mention a channel or
+  turn into links. Checked with a real Slack incoming webhook
+  (December 2026).
 - With `on: failure`, a passing drill is recorded as `skipped`.
 - Each notification's outcome is in the report's `notifications` field.
 - A notification that cannot be delivered (unset variable, refused URL,
