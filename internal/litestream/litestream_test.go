@@ -2,6 +2,7 @@ package litestream
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -68,6 +69,25 @@ func TestFindChecksVersion(t *testing.T) {
 	}
 	if _, err := Find(ctx, filepath.Join(t.TempDir(), "nope")); err == nil || !strings.Contains(err.Error(), "not found") {
 		t.Errorf("a missing program must fail, got %v", err)
+	}
+}
+
+func TestFindRefusesWindows(t *testing.T) {
+	bin, _ := fakeTool(t, "0.5.21", copyFixture)
+	defer func(old string) { goos = old }(goos)
+
+	goos = "windows"
+	if _, err := Find(context.Background(), bin); !errors.Is(err, ErrWindows) {
+		t.Fatalf("on Windows Find must fail with ErrWindows, got %v", err)
+	}
+	if !strings.Contains(ErrWindows.Error(), "Windows") {
+		t.Errorf("the error must name Windows: %q", ErrWindows)
+	}
+	for _, sys := range []string{"linux", "darwin"} {
+		goos = sys
+		if _, err := Find(context.Background(), bin); err != nil {
+			t.Errorf("on %s Find must work, got %v", sys, err)
+		}
 	}
 }
 

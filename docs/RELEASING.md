@@ -37,4 +37,15 @@ version (0.x.y) only fixes bugs.
 - Version tags (`v*`) are protected: only a maintainer can create them, and
   they cannot be moved or deleted. A bad release is fixed with a new patch
   version, never by moving a tag.
+- CI and the release workflow test against a pinned Litestream (version
+  and SHA-256 in [`scripts/install-litestream.sh`](../scripts/install-litestream.sh)).
+  Dependabot cannot update it, so the
+  [Litestream version](../.github/workflows/litestream-version.yml)
+  workflow runs every Monday and fails when a newer Litestream is
+  released. To update, take the new version and the checksum of
+  `litestream-<version>-linux-x86_64.tar.gz` from the release's
+  `checksums.txt`, change both lines in the script, and open a pull
+  request; CI then runs the real end-to-end test against it. GitHub turns
+  scheduled workflows off after 60 days without activity in the
+  repository; if that happens, turn it back on in the Actions tab.
 - To try the build locally: `make dist VERSION=vX.Y.Z` (output in `dist/`).
