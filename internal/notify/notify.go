@@ -18,6 +18,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/sithija-jayasinghe/recoverproof/internal/report"
 )
@@ -168,7 +169,8 @@ func describe(err error) string {
 }
 
 // SlackText is the one-message summary sent to Slack. It holds check names
-// and details, which never contain row data.
+// and details, which never contain row data. Text from the config or the
+// drill is escaped, so it cannot mention people (<!channel>) or add links.
 func SlackText(r *report.Report) string {
 	passed := 0
 	for _, c := range r.Checks {
@@ -181,24 +183,48 @@ func SlackText(r *report.Report) string {
 		icon = ":rotating_light:"
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s Recovery drill *%s*: *%s*, %d/%d checks passed", icon, r.Drill, r.Status, passed, len(r.Checks))
+	fmt.Fprintf(&b, "%s Recovery drill *%s*: *%s*, %d/%d checks passed", icon, slackEscape(r.Drill), r.Status, passed, len(r.Checks))
 	if r.Source.Path != "" {
-		fmt.Fprintf(&b, "\nBackup: `%s`", r.Source.Path)
+		fmt.Fprintf(&b, "\nBackup: `%s`", slackCode(r.Source.Path))
+	}
+	// Failed checks, with the name in a code span: Slack turns names such
+	// as "data.sql.no ..." into links otherwise.
+	var failed []string
+	for _, c := range r.Checks {
+		if c.Status != report.Pass {
+			failed = append(failed, fmt.Sprintf("`%s`: %s", slackCode(c.Name), slackEscape(truncate(c.Detail, 300))))
+		}
+	}
+	if len(r.Checks) == 0 {
+		failed = append(failed, "no checks ran")
 	}
 	const maxShown = 5
-	for i, e := range r.Errors {
+	for i, line := range failed {
 		if i == maxShown {
-			fmt.Fprintf(&b, "\n• …and %d more", len(r.Errors)-maxShown)
+			fmt.Fprintf(&b, "\n• …and %d more", len(failed)-maxShown)
 			break
 		}
-		fmt.Fprintf(&b, "\n• %s", truncate(e, 300))
+		fmt.Fprintf(&b, "\n• %s", line)
 	}
 	return b.String()
 }
 
+// slackCode prepares text for a code span: escaped, with no backtick that
+// would end the span early.
+func slackCode(s string) string {
+	return slackEscape(strings.ReplaceAll(s, "`", "'"))
+}
+
+// slackEscape escapes the three characters Slack treats as markup.
+var slackEscape = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace
+
+// truncate shortens s to at most n bytes without splitting a character.
 func truncate(s string, n int) string {
 	if len(s) <= n {
 		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
 	}
 	return s[:n] + "…"
 }

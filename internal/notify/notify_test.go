@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/sithija-jayasinghe/recoverproof/internal/report"
 )
@@ -47,7 +48,7 @@ func TestSlackMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := got["text"]
-	for _, want := range []string{"trace-db", "FAIL", "1/2 checks passed", "s3://backups/app/backup.db", "data.freshness: newest data is 3d old"} {
+	for _, want := range []string{"trace-db", "FAIL", "1/2 checks passed", "s3://backups/app/backup.db", "`data.freshness`: newest data is 3d old"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("Slack text missing %q:\n%s", want, text)
 		}
@@ -146,5 +147,63 @@ func TestCheckURL(t *testing.T) {
 		if err := CheckURL(bad); err == nil {
 			t.Errorf("%q should be refused", bad)
 		}
+	}
+}
+
+func TestSlackTextEscapesMarkup(t *testing.T) {
+	t0 := time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)
+	r := report.New("<!channel> app & co", "schedule", "v0.2.1", t0)
+	r.Source.Path = "s3://b/`odd`<https://evil.example|x>.db"
+	r.Add(report.Check{Name: "data.sql.<@U123> rows", Status: report.Fail, Detail: "got 3, want <2 & >0"})
+	r.Finish(t0.Add(time.Minute))
+
+	text := SlackText(r)
+	for _, bad := range []string{"<!channel>", "<@U123>", "<https://", "`odd`", " & "} {
+		if strings.Contains(text, bad) {
+			t.Errorf("Slack text contains unescaped %q:\n%s", bad, text)
+		}
+	}
+	for _, want := range []string{"&lt;!channel&gt; app &amp; co", "&lt;@U123&gt;", "want &lt;2 &amp; &gt;0", "'odd'"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("Slack text missing %q:\n%s", want, text)
+		}
+	}
+	// Recoverproof's own markup is kept.
+	for _, want := range []string{":rotating_light:", "*FAIL*", "\n• "} {
+		if !strings.Contains(text, want) {
+			t.Errorf("Slack text lost its own markup %q:\n%s", want, text)
+		}
+	}
+}
+
+func TestSlackTextKeepsCheckNamesFromBecomingLinks(t *testing.T) {
+	t0 := time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)
+	r := report.New("app", "schedule", "v0.2.1", t0)
+	r.Add(report.Check{Name: "data.sql.no NULL `emails`", Status: report.Fail, Detail: "got 1, want 0"})
+	r.Add(report.Check{Name: "data.integrity", Status: report.Pass})
+	r.Finish(t0.Add(time.Minute))
+
+	text := SlackText(r)
+	if !strings.Contains(text, "\n• `data.sql.no NULL 'emails'`: got 1, want 0") {
+		t.Errorf("the failed check's name must be a code span:\n%s", text)
+	}
+	if strings.Contains(text, "data.integrity") {
+		t.Errorf("passed checks must not be listed:\n%s", text)
+	}
+
+	empty := report.New("app", "schedule", "v0.2.1", t0)
+	empty.Finish(t0.Add(time.Minute))
+	if text := SlackText(empty); !strings.Contains(text, "*FAIL*") || !strings.Contains(text, "\n• no checks ran") {
+		t.Errorf("a drill with no checks must say so:\n%s", text)
+	}
+}
+
+func TestTruncateKeepsCharactersWhole(t *testing.T) {
+	if got := truncate("short", 10); got != "short" {
+		t.Errorf("short text changed: %q", got)
+	}
+	got := truncate(strings.Repeat("é", 10), 5) // 2 bytes each
+	if !utf8.ValidString(got) || got != "éé…" {
+		t.Errorf("truncate split a character: %q", got)
 	}
 }
