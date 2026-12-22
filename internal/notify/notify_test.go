@@ -48,7 +48,7 @@ func TestSlackMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := got["text"]
-	for _, want := range []string{"trace-db", "FAIL", "1/2 checks passed", "s3://backups/app/backup.db", "data.freshness: newest data is 3d old"} {
+	for _, want := range []string{"trace-db", "FAIL", "1/2 checks passed", "s3://backups/app/backup.db", "`data.freshness`: newest data is 3d old"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("Slack text missing %q:\n%s", want, text)
 		}
@@ -173,6 +173,28 @@ func TestSlackTextEscapesMarkup(t *testing.T) {
 		if !strings.Contains(text, want) {
 			t.Errorf("Slack text lost its own markup %q:\n%s", want, text)
 		}
+	}
+}
+
+func TestSlackTextKeepsCheckNamesFromBecomingLinks(t *testing.T) {
+	t0 := time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)
+	r := report.New("app", "schedule", "v0.2.1", t0)
+	r.Add(report.Check{Name: "data.sql.no NULL `emails`", Status: report.Fail, Detail: "got 1, want 0"})
+	r.Add(report.Check{Name: "data.integrity", Status: report.Pass})
+	r.Finish(t0.Add(time.Minute))
+
+	text := SlackText(r)
+	if !strings.Contains(text, "\n• `data.sql.no NULL 'emails'`: got 1, want 0") {
+		t.Errorf("the failed check's name must be a code span:\n%s", text)
+	}
+	if strings.Contains(text, "data.integrity") {
+		t.Errorf("passed checks must not be listed:\n%s", text)
+	}
+
+	empty := report.New("app", "schedule", "v0.2.1", t0)
+	empty.Finish(t0.Add(time.Minute))
+	if text := SlackText(empty); !strings.Contains(text, "*FAIL*") || !strings.Contains(text, "\n• no checks ran") {
+		t.Errorf("a drill with no checks must say so:\n%s", text)
 	}
 }
 

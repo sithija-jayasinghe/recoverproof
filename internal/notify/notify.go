@@ -185,17 +185,34 @@ func SlackText(r *report.Report) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s Recovery drill *%s*: *%s*, %d/%d checks passed", icon, slackEscape(r.Drill), r.Status, passed, len(r.Checks))
 	if r.Source.Path != "" {
-		fmt.Fprintf(&b, "\nBackup: `%s`", slackEscape(strings.ReplaceAll(r.Source.Path, "`", "'")))
+		fmt.Fprintf(&b, "\nBackup: `%s`", slackCode(r.Source.Path))
+	}
+	// Failed checks, with the name in a code span: Slack turns names such
+	// as "data.sql.no ..." into links otherwise.
+	var failed []string
+	for _, c := range r.Checks {
+		if c.Status != report.Pass {
+			failed = append(failed, fmt.Sprintf("`%s`: %s", slackCode(c.Name), slackEscape(truncate(c.Detail, 300))))
+		}
+	}
+	if len(r.Checks) == 0 {
+		failed = append(failed, "no checks ran")
 	}
 	const maxShown = 5
-	for i, e := range r.Errors {
+	for i, line := range failed {
 		if i == maxShown {
-			fmt.Fprintf(&b, "\n• …and %d more", len(r.Errors)-maxShown)
+			fmt.Fprintf(&b, "\n• …and %d more", len(failed)-maxShown)
 			break
 		}
-		fmt.Fprintf(&b, "\n• %s", slackEscape(truncate(e, 300)))
+		fmt.Fprintf(&b, "\n• %s", line)
 	}
 	return b.String()
+}
+
+// slackCode prepares text for a code span: escaped, with no backtick that
+// would end the span early.
+func slackCode(s string) string {
+	return slackEscape(strings.ReplaceAll(s, "`", "'"))
 }
 
 // slackEscape escapes the three characters Slack treats as markup.
