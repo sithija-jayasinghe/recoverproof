@@ -7,6 +7,11 @@ change the config or report format.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-22
+
+Fixes found after 0.2.0, and the Litestream `s3://` source verified
+against Cloudflare R2.
+
 ### Fixed
 
 - On Windows, `precheck.litestream` now fails with a clear message:
@@ -82,6 +87,7 @@ First release: recovery drills for SQLite backups.
   (http only for localhost), refuses redirects and pins downloads to the
   object's ETag.
 
-[Unreleased]: https://github.com/sithija-jayasinghe/recoverproof/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/sithija-jayasinghe/recoverproof/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/sithija-jayasinghe/recoverproof/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/sithija-jayasinghe/recoverproof/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/sithija-jayasinghe/recoverproof/releases/tag/v0.1.0
