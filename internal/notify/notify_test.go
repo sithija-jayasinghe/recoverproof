@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/sithija-jayasinghe/recoverproof/internal/report"
 )
@@ -172,5 +173,15 @@ func TestSlackTextEscapesMarkup(t *testing.T) {
 		if !strings.Contains(text, want) {
 			t.Errorf("Slack text lost its own markup %q:\n%s", want, text)
 		}
+	}
+}
+
+func TestTruncateKeepsCharactersWhole(t *testing.T) {
+	if got := truncate("short", 10); got != "short" {
+		t.Errorf("short text changed: %q", got)
+	}
+	got := truncate(strings.Repeat("é", 10), 5) // 2 bytes each
+	if !utf8.ValidString(got) || got != "éé…" {
+		t.Errorf("truncate split a character: %q", got)
 	}
 }
