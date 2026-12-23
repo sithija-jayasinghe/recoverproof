@@ -42,6 +42,9 @@ func main() {
 }
 
 func serve() {
+	if d, err := time.ParseDuration(os.Getenv("SLOW_START")); err == nil {
+		time.Sleep(d)
+	}
 	db, err := sql.Open("sqlite3", "file:"+os.Getenv("DATABASE")+"?mode=rw")
 	if err != nil {
 		log.Fatal(err)
@@ -65,5 +68,6 @@ func serve() {
 		}
 		fmt.Fprintf(w, "note: %s, user %d, greeting %s", text, os.Getuid(), os.Getenv("GREETING"))
 	})
+	http.HandleFunc("/crash", func(http.ResponseWriter, *http.Request) { os.Exit(7) })
 	log.Fatal(http.ListenAndServe(":8000", nil))
 }

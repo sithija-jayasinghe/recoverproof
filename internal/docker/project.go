@@ -113,6 +113,9 @@ type Container struct {
 	// Locked is for containers that need nothing from the system: no
 	// capabilities, no root, a read-only filesystem.
 	Locked bool
+
+	// input keeps standard input open, for RunOnce.
+	input bool
 }
 
 // Mount puts a volume from CreateVolume at a path in the container.
@@ -191,6 +194,9 @@ func (p *Project) Create(ctx context.Context, c Container) (string, error) {
 	}
 	for _, t := range c.Tmpfs {
 		args = append(args, "--tmpfs="+t)
+	}
+	if c.input {
+		args = append(args, "--interactive")
 	}
 	if c.Init {
 		args = append(args, "--init")

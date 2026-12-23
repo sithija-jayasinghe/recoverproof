@@ -17,6 +17,7 @@ import (
 	"github.com/sithija-jayasinghe/recoverproof/internal/config"
 	"github.com/sithija-jayasinghe/recoverproof/internal/drill"
 	"github.com/sithija-jayasinghe/recoverproof/internal/notify"
+	"github.com/sithija-jayasinghe/recoverproof/internal/probe"
 	"github.com/sithija-jayasinghe/recoverproof/internal/report"
 	"github.com/sithija-jayasinghe/recoverproof/internal/version"
 )
@@ -63,6 +64,13 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return exitOK
 	case "help", "--help", "-h":
 		fmt.Fprint(stdout, usage)
+		return exitOK
+	case probe.Command:
+		// Recoverproof runs itself this way inside a drill's network.
+		if err := probe.Run(ctx, os.Stdin, stdout); err != nil {
+			fmt.Fprintf(stderr, "recoverproof: %v\n", err)
+			return exitUsage
+		}
 		return exitOK
 	case "drill":
 		return runDrill(ctx, args[1:], stdout, stderr)

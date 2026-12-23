@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os/exec"
 	"strings"
 	"time"
@@ -54,6 +55,42 @@ func (p *Project) ImportImage(ctx context.Context, name string, archive io.Reade
 	}
 	_, err := p.engine.runInput(ctx, archive, append(args, "-", full)...)
 	return full, err
+}
+
+// maxOutput is more than any container of the drill's own has to say.
+const maxOutput = 1 << 20
+
+// RunOnce runs a container of the drill's own to its end, with in as its
+// input, and returns what it printed. Input is not visible to other users of
+// the machine, as arguments would be.
+func (p *Project) RunOnce(ctx context.Context, c Container, in io.Reader) (string, error) {
+	c.input = true
+	name, err := p.Create(ctx, c)
+	if err != nil {
+		return "", err
+	}
+	out, err := p.engine.runInput(ctx, in, "start", "--attach", "--interactive", name)
+	if err == nil && len(out) > maxOutput {
+		err = errors.New("it printed too much")
+	}
+	return out, err
+}
+
+// Subnet returns the range of addresses of the drill's network.
+func (p *Project) Subnet(ctx context.Context) (*net.IPNet, error) {
+	if p.network == "" {
+		return nil, errors.New("the drill has no network yet")
+	}
+	out, err := p.engine.run(ctx, "network", "inspect", "--format", "{{range .IPAM.Config}}{{.Subnet}} {{end}}", p.network)
+	if err != nil {
+		return nil, err
+	}
+	// One range, IPv4: CreateNetwork asked for no more.
+	_, subnet, err := net.ParseCIDR(strings.TrimSpace(out))
+	if err != nil {
+		return nil, errors.New("docker did not say which addresses the drill's network has")
+	}
+	return subnet, nil
 }
 
 // CopyInto unpacks a tar archive into a folder of a container, which does
