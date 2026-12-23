@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -54,7 +55,7 @@ volumes:
 			t.Fatal(err)
 		}
 		return strings.Join([]string{
-			docker(t, "container", "inspect", live),
+			inspectSorted(t, live),
 			docker(t, "network", "inspect", id+"-live_default"),
 			docker(t, "volume", "inspect", id+"-live_data"),
 			string(data),
@@ -92,6 +93,26 @@ volumes:
 	if after := snapshot(); after != before {
 		t.Errorf("the live app changed.\nbefore:\n%s\nafter:\n%s", before, after)
 	}
+}
+
+// inspectSorted is docker container inspect with the mounts in a fixed
+// order. Docker lists them in a different order each time.
+func inspectSorted(t *testing.T, name string) string {
+	t.Helper()
+	var all []map[string]any
+	if err := json.Unmarshal([]byte(docker(t, "container", "inspect", name)), &all); err != nil {
+		t.Fatal(err)
+	}
+	mounts, ok := all[0]["Mounts"].([]any)
+	if !ok || len(mounts) == 0 {
+		t.Fatal("the container should have mounts")
+	}
+	sort.Slice(mounts, func(i, j int) bool { return fmt.Sprint(mounts[i]) < fmt.Sprint(mounts[j]) })
+	b, err := json.MarshalIndent(all, "", " ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }
 
 func TestSweepLeavesRunningDrills(t *testing.T) {

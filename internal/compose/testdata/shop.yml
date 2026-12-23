@@ -1,0 +1,84 @@
+# A made-up app with the things people write in their Compose files.
+name: shop
+
+x-app: &app
+  image: shop/app:${TAG}
+  restart: unless-stopped
+  environment: &env
+    DATABASE: /app/data/shop.db
+    REDIS_URL: redis://shop-redis:6379/0
+    SECRET_KEY:
+    MODE: ${MODE:-production}
+    PRICE: "$$5"
+  logging:
+    driver: syslog
+
+services:
+  web:
+    <<: *app
+    build: .
+    container_name: shop-web
+    command: gunicorn --bind 0.0.0.0:8000 "shop:make_app()"
+    env_file: prod.env
+    environment:
+      <<: *env
+      WORKERS: 2
+      DEBUG: "no"
+    ports: ["8080:8000"]
+    volumes:
+      - ./data:/app/data
+      - uploads:/app/uploads:ro
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 1m30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks: [front, back]
+    tmpfs: /tmp
+
+  worker:
+    <<: *app
+    entrypoint: ["python", "-m"]
+    command: shop.worker
+    user: "1000:1000"
+    working_dir: /app
+    init: true
+    read_only: true
+    environment:
+      - SECRET_KEY
+      - DATABASE=/data/shop.db
+      - SMTP=${SMTP_HOST}:25
+    volumes:
+      - type: bind
+        source: ./data
+        target: /data
+    depends_on: [redis]
+    networks: [back]
+
+  redis:
+    image: redis:7
+    container_name: shop-redis
+    healthcheck:
+      test: redis-cli ping
+      interval: 5s
+    volumes: ["cache:/data"]
+    networks: [back]
+
+  admin:
+    image: admin:latest
+    privileged: true
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock"]
+
+volumes:
+  uploads:
+    external: true
+  cache:
+
+networks:
+  front:
+  back:
+    external: true

@@ -1,0 +1,33 @@
+{
+  "name": "recoverproof",
+  "services": {
+    "redis": {
+      "command": null, "container_name": "shop-redis", "entrypoint": null,
+      "healthcheck": {"test": ["CMD-SHELL", "redis-cli ping"], "interval": "5s"},
+      "image": "redis:7", "networks": {"default": null},
+      "volumes": [{"type": "volume", "source": "cache", "target": "/data", "volume": {}}]
+    },
+    "web": {
+      "command": ["gunicorn", "--bind", "0.0.0.0:8000", "shop:make_app()"], "container_name": "shop-web",
+      "depends_on": {"redis": {"condition": "service_healthy", "required": true}},
+      "entrypoint": null,
+      "environment": {"DATABASE": "/app/data/shop.db", "DEBUG": "no", "MODE": "production", "PRICE": "$$5", "REDIS_URL": "redis://shop-redis:6379/0", "SECRET_KEY": "made-up", "WORKERS": "2"},
+      "healthcheck": {"test": ["CMD", "curl", "-f", "http://localhost:8000/health"], "timeout": "5s", "interval": "1m30s", "retries": 3, "start_period": "10s"},
+      "image": "shop/app:1.4", "networks": {"default": null}, "tmpfs": ["/tmp"],
+      "volumes": [
+        {"type": "bind", "source": "/tmp/x/data", "target": "/app/data", "bind": {"create_host_path": true}},
+        {"type": "volume", "source": "uploads", "target": "/app/uploads", "read_only": true, "volume": {}}
+      ]
+    },
+    "worker": {
+      "command": ["shop.worker"], "depends_on": {"redis": {"condition": "service_started", "required": true}},
+      "entrypoint": ["python", "-m"],
+      "environment": {"DATABASE": "/data/shop.db", "SECRET_KEY": "made-up", "SMTP": "nowhere:25"},
+      "image": "shop/app:1.4", "init": true, "networks": {"default": null}, "read_only": true, "user": "1000:1000",
+      "volumes": [{"type": "bind", "source": "/tmp/x/data", "target": "/data", "bind": {}}],
+      "working_dir": "/app"
+    }
+  },
+  "networks": {"default": {"name": "recoverproof_default", "ipam": {}}},
+  "volumes": {"cache": {"name": "recoverproof_cache"}, "uploads": {"name": "recoverproof_uploads"}}
+}
