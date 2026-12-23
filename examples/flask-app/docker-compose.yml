@@ -1,0 +1,19 @@
+# The app as it might run in production. A drill reads this file and never
+# runs it: see README.md.
+services:
+  web:
+    build: .
+    image: recoverproof-example-flask
+    container_name: leads
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8000:8000"
+    env_file: .env # the real secrets; a drill uses drill.env instead
+    environment:
+      DATABASE: /app/data/leads.db
+    volumes:
+      - ./data:/app/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s

@@ -8,3 +8,12 @@ updates:
     directory: /
     schedule:
       interval: weekly
+  # The sample app's base image and packages.
+  - package-ecosystem: docker
+    directory: /examples/flask-app
+    schedule:
+      interval: weekly
+  - package-ecosystem: pip
+    directory: /examples/flask-app
+    schedule:
+      interval: weekly
