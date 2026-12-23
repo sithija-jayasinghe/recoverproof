@@ -3,7 +3,6 @@ package drill
 import (
 	"context"
 	"errors"
-	"net/url"
 	"path/filepath"
 	"testing"
 
@@ -16,7 +15,7 @@ import (
 // makeSearchDB is makeDB with the full-text and R-Tree modules loaded.
 func makeSearchDB(t *testing.T, path string, stmts ...string) {
 	t.Helper()
-	u := url.URL{Scheme: "file", Path: path}
+	u := fileURI(filepath.ToSlash(path))
 	db, err := driver.Open(u.String(), func(c *sqlite3.Conn) error {
 		return errors.Join(fts5.Register(c), rtree.Register(c))
 	})

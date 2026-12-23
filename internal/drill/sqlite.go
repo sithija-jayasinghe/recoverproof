@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -32,7 +33,8 @@ func openSandbox(ctx context.Context, path string) (*sql.DB, error) {
 	q.Add("_pragma", "trusted_schema(0)")
 	q.Add("_pragma", "cell_size_check(1)")
 	q.Add("_pragma", "mmap_size(0)")
-	u := url.URL{Scheme: "file", Path: path, RawQuery: q.Encode()}
+	u := fileURI(filepath.ToSlash(path))
+	u.RawQuery = q.Encode()
 
 	// setUpSandbox runs after the pragmas above, on every new connection.
 	db, err := driver.Open(u.String(), setUpSandbox)
@@ -47,6 +49,16 @@ func openSandbox(ctx context.Context, path string) (*sql.DB, error) {
 		return nil, fmt.Errorf("cannot open as a SQLite database: %w", err)
 	}
 	return db, nil
+}
+
+// fileURI turns an absolute path with forward slashes into a file: URI. A
+// Windows path such as C:/dir/x.db needs a slash in front, or the drive is
+// read as a host name: https://sqlite.org/uri.html
+func fileURI(path string) *url.URL {
+	if !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	return &url.URL{Scheme: "file", Path: path}
 }
 
 // setUpSandbox prepares a new connection to the restored copy.

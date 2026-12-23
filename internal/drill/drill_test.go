@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,7 +22,7 @@ var now = time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
 // makeDB creates a SQLite database at path by running stmts.
 func makeDB(t *testing.T, path string, stmts ...string) {
 	t.Helper()
-	u := url.URL{Scheme: "file", Path: path}
+	u := fileURI(filepath.ToSlash(path))
 	db, err := sql.Open("sqlite3", u.String())
 	if err != nil {
 		t.Fatal(err)
@@ -395,6 +394,19 @@ func TestParseTimestamp(t *testing.T) {
 	for _, v := range []any{nil, "soon", "", true} {
 		if _, err := parseTimestamp(v); err == nil {
 			t.Errorf("parseTimestamp(%#v) should fail", v)
+		}
+	}
+}
+
+func TestFileURI(t *testing.T) {
+	for path, want := range map[string]string{
+		"/tmp/a b/x.db":       "file:///tmp/a%20b/x.db",
+		"/tmp/50%?#.db":       "file:///tmp/50%25%3F%23.db",
+		"C:/Users/me/x.db":    "file:///C:/Users/me/x.db",
+		"//server/share/x.db": "file:////server/share/x.db",
+	} {
+		if got := fileURI(path).String(); got != want {
+			t.Errorf("fileURI(%q) = %s, want %s", path, got, want)
 		}
 	}
 }
