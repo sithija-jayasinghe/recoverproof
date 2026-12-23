@@ -175,6 +175,33 @@ func TestAppDrill(t *testing.T) {
 		})
 	}
 
+	t.Run("keeps logs only when asked", func(t *testing.T) {
+		c := appConfig(t, notesDB(t), good, env)
+		c.App.Database = "/app/data/other.db" // The app will not find its data.
+		c.App.Logs = filepath.Join(t.TempDir(), "app.log")
+		if err := os.WriteFile(c.App.Logs, []byte("old"), 0o666); err != nil {
+			t.Fatal(err)
+		}
+		r := run(t, context.Background(), c)
+		b, err := os.ReadFile(c.App.Logs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s := string(b); !strings.HasPrefix(s, "== web\n") || !strings.Contains(s, "unable to open database file") {
+			t.Errorf("the log does not say what went wrong: %q", s)
+		}
+		if fi, _ := os.Stat(c.App.Logs); fi.Mode().Perm() != 0o600 {
+			t.Errorf("the log has mode %v", fi.Mode())
+		}
+		if strings.Contains(strings.Join(r.Errors, " "), "unable to open") {
+			t.Error("the app's log got into the report")
+		}
+		c.App.Logs = filepath.Join(t.TempDir(), "missing", "app.log")
+		if got := check(t, run(t, context.Background(), c), "app.logs"); got.Status != report.Fail {
+			t.Errorf("app.logs = %s", got.Status)
+		}
+	})
+
 	t.Run("interrupted", func(t *testing.T) {
 		c := appConfig(t, notesDB(t), strings.Replace(good, "http://127.0.0.1:8000/health", "http://127.0.0.1:1/", 1), env)
 		ctx, cancel := context.WithCancel(context.Background())

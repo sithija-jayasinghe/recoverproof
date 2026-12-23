@@ -54,6 +54,9 @@ type App struct {
 	StartEmpty []string `yaml:"start_empty"`
 	// ReadyWithin is how long the app may take to start.
 	ReadyWithin Duration `yaml:"ready_within"`
+	// Logs is a file for what the app printed. It can hold personal data, so
+	// nothing is kept unless this is set.
+	Logs string `yaml:"logs"`
 	// Pages are the pages to check.
 	Pages []Page `yaml:"pages"`
 }
@@ -413,6 +416,9 @@ func (c *Config) resolvePaths(base string) {
 	if a := c.App; a != nil {
 		if !filepath.IsAbs(a.ComposeFile) {
 			a.ComposeFile = filepath.Join(base, a.ComposeFile)
+		}
+		if a.Logs != "" && !filepath.IsAbs(a.Logs) {
+			a.Logs = filepath.Join(base, a.Logs)
 		}
 		if a.EnvFile != "" && !filepath.IsAbs(a.EnvFile) {
 			a.EnvFile = filepath.Join(base, a.EnvFile)

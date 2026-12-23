@@ -174,6 +174,7 @@ app:
   compose_file: docker-compose.yml
   services: [web]
   env_file: drill.env
+  logs: app.log
   database: /app/data/app.db
   start_empty: ["web:/cache"]
   pages:
@@ -187,7 +188,7 @@ app:
 		t.Fatal(err)
 	}
 	a := c.App
-	if a.ComposeFile != filepath.Join(dir, "docker-compose.yml") || a.EnvFile != filepath.Join(dir, "drill.env") {
+	if a.ComposeFile != filepath.Join(dir, "docker-compose.yml") || a.EnvFile != filepath.Join(dir, "drill.env") || a.Logs != filepath.Join(dir, "app.log") {
 		t.Errorf("paths must be next to the config: %+v", a)
 	}
 	if time.Duration(a.ReadyWithin) != defaultReady || a.Pages[0].Status != 200 || a.Pages[1].Status != 302 {

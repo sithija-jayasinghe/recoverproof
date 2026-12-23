@@ -122,6 +122,9 @@ func (a *appRun) execute(ctx context.Context, cp copyResult) {
 		return
 	}
 
+	if d.cfg.App.Logs != "" {
+		defer a.keepLogs()
+	}
 	var running *appdrill.Running
 	if !d.stepNote("app.start", "app", func() (string, error) {
 		var err error
@@ -153,6 +156,38 @@ func (a *appRun) execute(ctx context.Context, cp copyResult) {
 		d.record("app.page."+p.Name, "app", took, result)
 	}
 	d.step("app.still_up", "app", func() error { return running.StillUp(ctx, a.project) })
+}
+
+// keepLogs writes what the app printed to the file the user named, readable
+// only by the user. It says so in the report when it cannot: somebody who
+// asked for the logs is looking for a reason.
+func (a *appRun) keepLogs() {
+	fail := func(err error) {
+		a.d.fail("app.logs", "app", fmt.Sprintf("cannot write app.logs: %v", err))
+	}
+	// Not over an existing file's permissions, or through a link.
+	name := a.d.cfg.App.Logs
+	if err := os.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
+		fail(errors.New("cannot replace the old file"))
+		return
+	}
+	f, err := os.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) // #nosec G304 -- the path is from the user's own config.
+	if err != nil {
+		fail(errors.New("cannot create the file"))
+		return
+	}
+	// The drill may have run out of time or been interrupted.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	for _, s := range a.app.Services {
+		_, _ = fmt.Fprintf(f, "== %s\n", s.Name)
+		if err := a.project.Logs(ctx, s.Name, f); err != nil {
+			_, _ = fmt.Fprintln(f, "(no log: the service was not created)")
+		}
+	}
+	if err := f.Close(); err != nil {
+		fail(errors.New("cannot write the file"))
+	}
 }
 
 // close removes everything the app drill made. What is left holds restored

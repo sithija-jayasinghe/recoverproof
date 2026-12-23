@@ -68,6 +68,9 @@ jobs:
           python3 make_backup.py
           "$RUNNER_TEMP/recoverproof" drill --config drill.yml --trigger ci
           python3 -c 'import json; r = json.load(open("recoverproof-report.json")); print(json.dumps(r["app"], indent=2)); [print(c["status"], c["name"], "-", c["detail"]) for c in r["checks"]]'
+      - name: Show the app's log
+        if: failure()
+        run: cat examples/flask-app/app.log
       - name: Drill a backup that lost a record
         working-directory: examples/flask-app
         run: |

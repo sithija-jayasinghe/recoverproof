@@ -22,6 +22,9 @@ app:
   # Where the app expects its database, in the container.
   database: /app/data/leads.db
   ready_within: 1m
+  # What the app printed, for finding out why it failed. This can hold
+  # personal data, so nothing is kept unless you ask. It is never sent.
+  logs: ./app.log
   pages:
     - name: health
       service: web
