@@ -44,6 +44,9 @@ var triggerName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,31}$`)
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	// The first signal ends the drill cleanly: sandbox removed, report
+	// written, alert sent. A second one stops the program at once.
+	context.AfterFunc(ctx, stop)
 	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
 	stop()
 	os.Exit(code)
@@ -96,6 +99,7 @@ func runDrill(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	cfg, err := config.Load(*configPath)
 	if err != nil {
 		fmt.Fprintf(stderr, "recoverproof: %v\n", err)
+		alertInvalidConfig(ctx, *configPath, *trigger, stderr)
 		return exitUsage
 	}
 
@@ -104,8 +108,25 @@ func runDrill(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		Trigger: *trigger,
 		Now:     time.Now,
 	})
-	r.Notifications = sendNotifications(ctx, cfg.Notify, r, newSender())
-	return finish(r, cfg.Report.Path, stdout, stderr)
+	return finish(ctx, r, cfg, stdout, stderr)
+}
+
+// alertInvalidConfig tells the config's notify targets that the drill could
+// not start. Nobody may be watching a scheduled run's exit code. The message
+// leaves out the error itself, which can quote the file.
+func alertInvalidConfig(ctx context.Context, path, trigger string, stderr io.Writer) {
+	name, n := config.AlertTarget(path)
+	if n == nil {
+		return
+	}
+	r := report.New(name, trigger, version.Version, time.Now())
+	r.Add(report.Check{
+		Name: "config.valid", Stage: "config", Status: report.Fail,
+		Detail: "the config file is invalid, so the drill did not run; run it by hand to see why",
+	})
+	r.Finish(time.Now())
+	r.Notifications = sendNotifications(ctx, n, r, newSender())
+	printFailedNotifications(r, stderr)
 }
 
 // newSender is replaced in tests.
@@ -133,7 +154,7 @@ func sendNotifications(ctx context.Context, n *config.Notify, r *report.Report, 
 		case u == "":
 			res.Status, res.Detail = report.NotifyFailed, t.env+" is not set"
 		default:
-			if err := s.Send(ctx, notify.Target{Kind: t.kind, URL: u}, r); err != nil {
+			if err := send(ctx, s, notify.Target{Kind: t.kind, URL: u}, r); err != nil {
 				res.Status, res.Detail = report.NotifyFailed, err.Error()
 			} else {
 				res.Status, res.Detail = report.NotifySent, "ok"
@@ -144,19 +165,53 @@ func sendNotifications(ctx context.Context, n *config.Notify, r *report.Report, 
 	return out
 }
 
-// finish writes the report and prints a one-line summary. A report that
-// cannot be written, or a notification that failed, fails the run even if
-// the drill passed.
-func finish(r *report.Report, path string, stdout, stderr io.Writer) int {
+// Time limits for sending to one target. An interrupted run gets less,
+// because a server that is shutting down does not wait long.
+const (
+	sendTimeout            = 75 * time.Second
+	sendTimeoutInterrupted = 10 * time.Second
+)
+
+// send delivers to one target. It outlives ctx: an interrupted drill is a
+// failed drill, and its alert must still go out.
+func send(ctx context.Context, s *notify.Sender, t notify.Target, r *report.Report) error {
+	limit := sendTimeout
+	if ctx.Err() != nil {
+		limit = sendTimeoutInterrupted
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), limit)
+	defer cancel()
+	return s.Send(ctx, t, r)
+}
+
+// finish writes the report, sends the notifications and prints a one-line
+// summary. A report that cannot be written, or a notification that failed,
+// fails the run even if the drill passed.
+//
+// The report is written first, so that failing to write it is part of what
+// the notifications say, and again once their outcome is known.
+func finish(ctx context.Context, r *report.Report, cfg *config.Config, stdout, stderr io.Writer) int {
+	path, drillStatus := cfg.Report.Path, r.Status
+	writeErr := r.WriteFile(path)
+	if writeErr != nil {
+		r.Add(report.Check{Name: "report.write", Stage: "report", Status: report.Fail, Detail: writeErr.Error()})
+		r.Finish(time.Now())
+	}
+	r.Notifications = sendNotifications(ctx, cfg.Notify, r, newSender())
+	if writeErr == nil && len(r.Notifications) > 0 {
+		writeErr = r.WriteFile(path)
+	}
+
 	passed := 0
 	for _, c := range r.Checks {
 		if c.Status == report.Pass {
 			passed++
 		}
 	}
-	if err := r.WriteFile(path); err != nil {
-		fmt.Fprintf(stderr, "recoverproof: %v\n", err)
-		fmt.Fprintf(stderr, "recoverproof: FAIL %s: the drill was %s but its report could not be written\n", r.Drill, r.Status)
+	if writeErr != nil {
+		fmt.Fprintf(stderr, "recoverproof: %v\n", writeErr)
+		fmt.Fprintf(stderr, "recoverproof: FAIL %s: the drill was %s but its report could not be written\n", r.Drill, drillStatus)
+		printFailedNotifications(r, stderr)
 		return exitDrillFail
 	}
 	fmt.Fprintf(stdout, "recoverproof: %s %s, %d/%d checks passed, restore %.2fs, report: %s\n",
@@ -168,11 +223,21 @@ func finish(r *report.Report, path string, stdout, stderr io.Writer) int {
 		}
 		code = exitDrillFail
 	}
+	if printFailedNotifications(r, stderr) {
+		code = exitDrillFail
+	}
+	return code
+}
+
+// printFailedNotifications lists the notifications that were not delivered
+// and reports whether there were any.
+func printFailedNotifications(r *report.Report, stderr io.Writer) bool {
+	failed := false
 	for _, n := range r.Notifications {
 		if n.Status == report.NotifyFailed {
 			fmt.Fprintf(stderr, "recoverproof: %s notification failed: %s\n", n.Target, n.Detail)
-			code = exitDrillFail
+			failed = true
 		}
 	}
-	return code
+	return failed
 }
