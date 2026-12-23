@@ -36,7 +36,7 @@ jobs:
       - name: Show the Docker tests, and what an isolated container can reach
         env:
           RECOVERPROOF_REQUIRE_DOCKER: "1"
-        run: go test -count=1 -v ./internal/docker ./internal/compose
+        run: go test -count=1 -v ./internal/docker ./internal/compose ./internal/appdrill
       - name: Build
         run: CGO_ENABLED=0 go build -trimpath ./cmd/recoverproof
       - name: Cross-build every release target
