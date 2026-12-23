@@ -52,13 +52,15 @@ func openSandbox(ctx context.Context, path string) (*sql.DB, error) {
 }
 
 // fileURI turns an absolute path with forward slashes into a file: URI. A
-// Windows path such as C:/dir/x.db needs a slash in front, or the drive is
-// read as a host name: https://sqlite.org/uri.html
+// Windows path such as C:/dir/x.db becomes file:C:/dir/x.db: with file:// the
+// drive is read as a host name, and with file:/// the driver looks for a
+// directory called /C:.
 func fileURI(path string) *url.URL {
-	if !strings.HasPrefix(path, "/") {
-		path = "/" + path
+	if strings.HasPrefix(path, "/") {
+		return &url.URL{Scheme: "file", Path: path}
 	}
-	return &url.URL{Scheme: "file", Path: path}
+	escaped := (&url.URL{Path: "/" + path}).EscapedPath()
+	return &url.URL{Scheme: "file", Opaque: strings.TrimPrefix(escaped, "/")}
 }
 
 // setUpSandbox prepares a new connection to the restored copy.

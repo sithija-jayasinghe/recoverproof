@@ -402,7 +402,8 @@ func TestFileURI(t *testing.T) {
 	for path, want := range map[string]string{
 		"/tmp/a b/x.db":       "file:///tmp/a%20b/x.db",
 		"/tmp/50%?#.db":       "file:///tmp/50%25%3F%23.db",
-		"C:/Users/me/x.db":    "file:///C:/Users/me/x.db",
+		"C:/Users/me/x.db":    "file:C:/Users/me/x.db",
+		"C:/a b/50%?#.db":     "file:C:/a%20b/50%25%3F%23.db",
 		"//server/share/x.db": "file:////server/share/x.db",
 	} {
 		if got := fileURI(path).String(); got != want {
