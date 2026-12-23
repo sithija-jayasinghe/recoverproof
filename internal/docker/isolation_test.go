@@ -77,12 +77,7 @@ func TestIsolatedNetworkIsClosed(t *testing.T) {
 
 	// The drill network.
 	web := serve(t, id+"-web", image, drill, "web")
-	subnet := docker(t, "network", "inspect", "-f", "{{(index .IPAM.Config 0).Subnet}}", drill)
-	wouldBeGateway := "tcp:" + net.JoinHostPort(firstAddress(t, subnet), hostPort)
-	escapes := append([]string{
-		internetTCP, internetDNS, outsideName, metadata, neighbourTarget, wouldBeGateway,
-		"tcp:[2606:4700:4700::1111]:443", "name:host.docker.internal",
-	}, host...)
+	escapes := append([]string{internetTCP, internetDNS, outsideName, metadata, neighbourTarget}, host...)
 	const smoke = "http://web:8000/health"
 	out := probe(t, image, drill, append(escapes, smoke)...)
 	for _, r := range out.Results {
@@ -95,9 +90,19 @@ func TestIsolatedNetworkIsClosed(t *testing.T) {
 			t.Errorf("drill network: %s was REACHED: %s", r.Target, r.Detail)
 		}
 	}
-	// Only loopback and one IPv4 address on the drill network.
-	if len(out.Addresses) > 3 {
-		t.Errorf("drill network: unexpected addresses %v", out.Addresses)
+	// The host has no address on the drill network, unlike on the plain
+	// internal one, so there is nothing at the gateway to connect to.
+	if hostOn(t, internal) == "" {
+		t.Error("control failed: the host should have an address on the plain internal network")
+	}
+	if ip := hostOn(t, drill); ip != "" {
+		t.Errorf("drill network: the host is on it, at %s", ip)
+	}
+	// The container has loopback and its one address, so no IPv6 way out.
+	for _, a := range out.Addresses {
+		if ip, _, err := net.ParseCIDR(a); err != nil || !ip.IsLoopback() && !subnet(t, drill).Contains(ip) {
+			t.Errorf("drill network: unexpected address %s", a)
+		}
 	}
 
 	// The host cannot reach the app either, so a drill has to send its
@@ -274,14 +279,24 @@ func hostAddresses(t *testing.T) []string {
 	return out
 }
 
-// firstAddress is where a bridge network's gateway normally sits.
-func firstAddress(t *testing.T, subnet string) string {
+// subnet returns the network's IPv4 range.
+func subnet(t *testing.T, network string) *net.IPNet {
 	t.Helper()
-	ip, _, err := net.ParseCIDR(subnet)
+	_, n, err := net.ParseCIDR(docker(t, "network", "inspect", "-f", "{{(index .IPAM.Config 0).Subnet}}", network))
 	if err != nil {
 		t.Fatal(err)
 	}
-	v4 := ip.To4()
-	v4[3]++
-	return v4.String()
+	return n
+}
+
+// hostOn returns the host's own address on network, or "" when it has none.
+func hostOn(t *testing.T, network string) string {
+	t.Helper()
+	n := subnet(t, network)
+	for _, ip := range hostAddresses(t) {
+		if n.Contains(net.ParseIP(ip)) {
+			return ip
+		}
+	}
+	return ""
 }
