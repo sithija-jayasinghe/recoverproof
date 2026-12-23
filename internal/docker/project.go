@@ -274,8 +274,11 @@ var kinds = []kind{
 }
 
 func (e *Engine) list(ctx context.Context, k kind, label string) ([]string, error) {
-	_ = label
-	out, err := e.run(ctx, k.list...)
+	args := append([]string{}, k.list...)
+	if k.name != "container" {
+		args = append(args, "--filter", "label="+label)
+	}
+	out, err := e.run(ctx, args...)
 	return strings.Fields(out), err
 }
 
