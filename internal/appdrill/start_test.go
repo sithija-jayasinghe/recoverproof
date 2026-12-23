@@ -247,7 +247,7 @@ func TestWriteArchive(t *testing.T) {
 		}
 		got = append(got, h.Name)
 	}
-	if want := []string{"./", "a/", "a/b/", "a/b/app.db"}; !slices.Equal(got, want) {
+	if want := []string{"volume/", "volume/a/", "volume/a/b/", "volume/a/b/app.db"}; !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 	if err := writeArchive(io.Discard, "app.db", 3, strings.NewReader("longer")); err == nil {

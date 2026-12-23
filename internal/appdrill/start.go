@@ -287,7 +287,7 @@ func fillVolumes(ctx context.Context, p *docker.Project, app *compose.App, db Da
 		return nil, err
 	}
 	loader, err := p.Create(ctx, docker.Container{
-		Name: "recoverproof-loader", Image: image, Command: []string{"/never-run"}, Locked: true,
+		Name: "recoverproof-loader", Image: image, Command: []string{"/never-run"},
 		Mounts: []docker.Mount{{Volume: volumes[app.DatabaseVolume], Target: "/volume"}},
 	})
 	if err != nil {
@@ -327,7 +327,7 @@ func copyDatabase(ctx context.Context, p *docker.Project, loader, target string,
 		_ = w.CloseWithError(err)
 		written <- err
 	}()
-	err = p.CopyInto(ctx, loader, "/volume", r)
+	err = p.CopyInto(ctx, loader, "/", r)
 	_ = r.CloseWithError(errors.New("docker stopped reading"))
 	if werr := <-written; err == nil && werr != nil {
 		err = werr
@@ -343,15 +343,13 @@ func copyDatabase(ctx context.Context, p *docker.Project, loader, target string,
 
 func writeArchive(out io.Writer, target string, size int64, data io.Reader) error {
 	w := tar.NewWriter(out)
-	// Each folder down to the file, starting with the volume itself.
-	dirs := []string{"."}
-	if d := path.Dir(target); d != "." {
-		parts := strings.Split(d, "/")
-		for i := range parts {
-			dirs = append(dirs, strings.Join(parts[:i+1], "/"))
-		}
-	}
-	for _, d := range dirs {
+	// Each folder down to the file, starting with the one the volume is
+	// mounted at. Docker would not change that one's mode if the archive were
+	// unpacked right into it, and SQLite needs to add files next to its own.
+	target = path.Join("volume", target)
+	parts := strings.Split(path.Dir(target), "/")
+	for i := range parts {
+		d := strings.Join(parts[:i+1], "/")
 		if err := w.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: d + "/", Mode: 0o777}); err != nil {
 			return err
 		}
