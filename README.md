@@ -6,10 +6,11 @@
 
 **Proof your app comes back.**
 
-Recoverproof runs recovery drills. It restores your backups into an isolated
-sandbox, starts your app against them, checks that the app really works, and
-writes an evidence report. It also checks that your backups are safe from the
-people and systems that write them.
+Recoverproof runs recovery drills. It restores your backup into a private
+sandbox, checks that the data is intact, complete and recent, and writes an
+evidence report. The goal is to go further: start your app against the
+restored data and prove it works, and check that your backups are safe from
+the people and systems that write them.
 
 > Status: **v0.2, early.** SQLite drills from a local file, S3-compatible
 > storage or a Litestream replica work today, with Slack and webhook
@@ -36,16 +37,16 @@ Most teams find out during the outage. Recoverproof finds out on a schedule.
 
 Tools such as [restoredrill](https://github.com/ahmadpiran/restoredrill) and
 [Databasus](https://github.com/databasus/databasus) already restore a database
-into a container and check it. Recoverproof goes past that:
+into a container and check it. Recoverproof aims to go past that:
 
-| | Database restore check tools | Recoverproof (planned) |
+| | Database restore check tools | Recoverproof |
 |---|---|---|
-| Restore the database and run checks | ✓ | ✓ (SQLite today) |
-| Restore uploaded files and volumes too | | ✓ |
-| Start your app's own containers and run smoke tests | | ✓ |
+| Restore the database and run checks | ✓ | ✓ SQLite; Postgres and MySQL planned |
 | SQLite and Litestream as a first-class source | | ✓ |
-| Backup security checks (Object Lock, delete-denied, key off-server) | | ✓ |
-| A recovery runbook written from the last passing drill | | ✓ |
+| Restore uploaded files and volumes too | | planned (v0.3) |
+| Start your app's own containers and run smoke tests | | planned (v0.3) |
+| Backup security checks (Object Lock, delete-denied, key off-server) | | planned (v0.4) |
+| A recovery runbook written from the last passing drill | | planned |
 
 ## Principles
 
@@ -116,14 +117,20 @@ Use `--trigger` to record what started the drill, such as `schedule` or `ci`.
    recording its SHA-256, and opens the copy. The original backup is never
    opened by SQLite and is never changed.
 3. **Checks** the copy, read-only:
-   - `integrity`: `PRAGMA integrity_check` must return exactly `ok`
+   - `integrity`: `PRAGMA integrity_check` must return exactly `ok`; this
+     includes FTS5 and R-Tree indexes
    - `foreign_keys`: no row may break a foreign key
    - `min_rows`: each listed table has at least N rows
    - `freshness`: the newest timestamp is at most `max_age` old (RPO), and
      not in the future
-   - `sql`: your own queries, each returning exactly one expected value
+   - `sql`: your own read-only queries, each returning exactly one expected
+     value
    - `restore_time_target`: copying and opening took at most this long (RTO)
-4. **Removes** the sandbox, also on failure, timeout or Ctrl-C.
+4. **Removes** the sandbox, also on failure, timeout or Ctrl-C. If it can't
+   be removed, the drill fails. A drill killed outright (`kill -9`, power
+   loss) can't clean up: its restored copy stays in the temp directory, in
+   `recoverproof-sandbox-*`, until the first drill that starts more than an
+   hour after the killed drill's `timeout` would have passed.
 
 Every configured check appears in the report. If an earlier step fails, the
 checks that could not run are recorded as failures, not skipped.
@@ -269,6 +276,11 @@ them; a URL written in the config is rejected. URLs must use `https` (plain
 - A notification that cannot be delivered (unset variable, refused URL,
   error after one retry) makes the run exit `1`, even if the drill passed,
   so a broken alert is never silent.
+- A drill stopped by Ctrl-C or a shutdown, and a report that can't be
+  written, are failures and are sent too. So is an invalid config, as long
+  as its `notify` block itself is readable and valid; the message doesn't
+  quote the file. If it isn't, or the config file is missing, only the exit
+  code (`2`) tells you, so watch that as well in scheduled runs.
 
 ### Exit codes
 
@@ -279,8 +291,8 @@ them; a URL written in the config is rejected. URLs must use `https` (plain
 | `2` | Bad arguments or an invalid config |
 
 The config is checked strictly: unknown keys and features that are not built
-yet are errors, so a typo can never turn into a check that silently does not
-run.
+yet are errors, and so is a second YAML document after a `---` line, so a
+typo can never turn into a check that silently does not run.
 
 ## Roadmap
 
