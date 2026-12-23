@@ -7,17 +7,16 @@
 **Proof your app comes back.**
 
 Recoverproof runs recovery drills. It restores your backup into a private
-sandbox, checks that the data is intact, complete and recent, and writes an
-evidence report. The goal is to go further: start your app against the
-restored data and prove it works, and check that your backups are safe from
-the people and systems that write them.
+sandbox and checks that the data is intact, complete and recent. Then it can
+start your app on the restored data, in a network with no way out, and check
+that its pages work. Every drill writes an evidence report.
 
-> Status: **v0.2, early.** SQLite drills from a local file, S3-compatible
-> storage or a Litestream replica work today, with Slack and webhook
-> notifications. App drills and backup security checks are on the
-> [roadmap](#roadmap). Before 1.0, the config and
-> report formats may change between minor versions; see the
-> [changelog](CHANGELOG.md).
+> Status: **v0.3, early.** SQLite backups from a local file, S3-compatible
+> storage or a Litestream replica, with Slack and webhook notifications.
+> [App drills](#app-drills) work for apps that use SQLite and Docker Compose,
+> on Linux. Backup security checks are on the [roadmap](#roadmap). Before
+> 1.0, the config and report formats may change between minor versions; see
+> the [changelog](CHANGELOG.md).
 
 ## The problem
 
@@ -43,17 +42,18 @@ into a container and check it. Recoverproof aims to go past that:
 |---|---|---|
 | Restore the database and run checks | ✓ | ✓ SQLite; Postgres and MySQL planned |
 | SQLite and Litestream as a first-class source | | ✓ |
-| Restore uploaded files and volumes too | | planned (v0.3) |
-| Start your app's own containers and run smoke tests | | planned (v0.3) |
-| Backup security checks (Object Lock, delete-denied, key off-server) | | planned (v0.4) |
+| Start your app's own containers and check its pages | | ✓ SQLite apps, on Linux |
+| Restore uploaded files and volumes too | | planned (v0.4) |
+| Backup security checks (Object Lock, delete-denied, key off-server) | | planned (v0.5) |
 | A recovery runbook written from the last passing drill | | planned |
 
 ## Principles
 
 - **Fail closed.** A check that is skipped or can't run is a failure. A drill
   with no checks fails.
-- **Isolated.** Drills run in throwaway containers on their own network, with
-  no route to production.
+- **Isolated.** Your app runs in throwaway containers on a network of its
+  own. Every drill proves that the network has no way out before the app
+  starts.
 - **Read-only to your backups.** Recoverproof reads backups; it never writes
   to or deletes them.
 - **Evidence, not claims.** Every run writes a JSON report with real
@@ -74,7 +74,7 @@ sha256sum --ignore-missing -c SHA256SUMS      # macOS: shasum -a 256 --ignore-mi
 gh attestation verify recoverproof_0.2.2_linux_amd64.tar.gz --repo sithija-jayasinghe/recoverproof
 ```
 
-From the next release on, the signed provenance is also attached as
+The signed provenance is also attached as
 `recoverproof_<version>_provenance.sigstore.json`; add
 `--bundle <that file>` to the `gh attestation verify` command to check
 against it instead of fetching it from GitHub.
@@ -82,8 +82,11 @@ against it instead of fetching it from GitHub.
 Or build it with Go 1.27+:
 
 ```sh
-go install github.com/sithija-jayasinghe/recoverproof/cmd/recoverproof@latest
+CGO_ENABLED=0 go install github.com/sithija-jayasinghe/recoverproof/cmd/recoverproof@latest
 ```
+
+App drills need `CGO_ENABLED=0`, because Recoverproof also runs itself in an
+empty container. The downloads are built that way.
 
 ## Quickstart: SQLite
 
@@ -242,12 +245,85 @@ Not yet verified against AWS S3 or other S3-compatible providers for
 Litestream. Give Litestream a read-only key: unlike Recoverproof's own S3
 client, a drill cannot guarantee what another program does with it.
 
+### App drills
+
+A database can be fine and the app still not come back: a missing variable, a
+migration that fails, a login that breaks. Add `app` to a config, and the
+drill starts your app on the restored data and looks at its pages:
+
+```yaml
+app:
+  compose_file: ./docker-compose.yml   # read, never run
+  services: [web, worker, redis]       # the ones to start
+  env_file: ./drill.env                # made-up values, in place of your .env
+  database: /app/data/app.db           # where the app expects its database
+  start_empty: ["redis:/data"]         # mounts the app can do without
+  ready_within: 2m                     # default 2m
+  logs: ./app.log                      # optional: what the app printed
+  pages:
+    - name: health
+      service: web
+      port: 8000
+      path: /health
+    - name: a known customer
+      service: web
+      port: 8000
+      path: /customers/42
+      contains: Known Customer
+```
+
+Try it with the [Flask sample](examples/flask-app).
+
+**You need** Linux with Docker Engine 28 or newer and its Compose plugin, and
+the app's images already on the machine: a drill downloads nothing. Podman,
+Docker Desktop, rootless Docker and a Docker on another machine are refused.
+
+What happens, in order. Each step is a check in the report:
+
+1. `precheck.docker`, `precheck.app`: Docker, your Compose file and the
+   images are fine. This comes before the restore, so mistakes show up early.
+2. The backup is restored and checked, as above.
+3. `app.sealed`: the drill's network is proven to be closed. The app does not
+   start otherwise.
+4. `app.start`: the services start in order, on **a copy** of the restored
+   database, until all are healthy. Your health checks are used.
+5. `app.page.<name>`: each page has the right `status` (200 unless you say
+   otherwise) and contains the text in `contains`. Redirects are not
+   followed. Set `headers`, such as `Host`, if your app needs them.
+6. `app.still_up`: nothing has stopped since.
+7. The app and its data are removed. If that fails, so does the drill.
+
+**Safe next to production.** A drill can run on the machine where the app is
+live. It has its own names, network and data, and only ever removes what it
+made itself. Your Compose file is checked field by field first:
+
+- **Never used:** your `.env` and `env_file`, your folders and volumes, ports,
+  restart rules and log settings.
+- **Refused, with the reason:** anything that gives the app rights on the
+  machine or a way out, and any setting Recoverproof does not know.
+- **Every mount** must hold the database or be listed in `start_empty`, as
+  `SERVICE:/path`. Uploaded files are not restored yet (planned for v0.4).
+
+**What it can't do yet:** apps that use Postgres or MySQL, apps that need the
+internet to start, `build:` without a ready-made image, `secrets`, `configs`
+and `extends`, config files mounted from your project, and a database that is
+mounted as a single file instead of its folder.
+
+**When the app does not start,** set `logs` and look at that file. It can hold
+personal data, so nothing is kept unless you ask. It is readable only by you
+and never sent anywhere. In reports and alerts, page text, app logs and
+values from your files never appear.
+
+Running drills needs access to Docker, which amounts to full control of the
+machine. Treat the account that runs them accordingly.
+
 ### The report
 
 A JSON report is written for every drill, passed or failed. Every field is
 always present; a value that does not apply is `null`. It holds the backup's
 location, size and SHA-256 (and ETag for S3), the RPO and RTO evidence, and
-each check with its result.
+each check with its result. For app drills, `app` has the Docker version, how
+long the app took to start and the ID of each image that ran.
 It never holds row data: text results of your queries are not shown.
 
 ### Notifications
@@ -308,12 +384,14 @@ typo can never turn into a check that silently does not run.
 - [x] Litestream source (`litestream restore` into the sandbox)
 - [x] Slack and webhook notifications
 
-**v0.3: whole-app drill**
-- [ ] Restore files and volumes alongside the database
-- [ ] Start the app's Docker Compose services on an isolated network
-- [ ] HTTP smoke tests (status, body contains, known record visible)
+**v0.3: app drill** (released)
+- [x] Start the app's Docker Compose services on an isolated network
+- [x] Page checks (status, body contains, known record visible)
 
-**v0.4: backup security checks**
+**v0.4: the app's files**
+- [ ] Restore files and volumes alongside the database
+
+**v0.5: backup security checks**
 - [ ] Object Lock / versioning on, retention set on the newest object
 - [ ] Delete-denied test with the backup writer's credential
 - [ ] Encryption key reachable off-server, decryption works
