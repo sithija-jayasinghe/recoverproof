@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -84,8 +85,13 @@ func TestPages(t *testing.T) {
 		})
 	}
 
+	refused := "nothing is listening on that port"
+	if runtime.GOOS == "windows" {
+		// Windows has its own error for this. The probe only runs on Linux.
+		refused = "the connection failed"
+	}
 	for url, want := range map[string]string{
-		"http://127.0.0.1:1/s3cr3t":          "nothing is listening on that port",
+		"http://127.0.0.1:1/s3cr3t":          refused,
 		"http://no-such-host.invalid/s3cr3t": "no such service",
 		"http://[bad/s3cr3t":                 "address of the page is not usable",
 	} {
