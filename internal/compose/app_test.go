@@ -1,0 +1,204 @@
+package compose
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/sithija-jayasinghe/recoverproof/internal/docker"
+)
+
+var shopOptions = Options{
+	Services: []string{"web", "worker", "redis"}, Env: shopEnv,
+	Database: "/app/data/shop.db", StartEmpty: []string{"redis:/data", "web:/app/uploads"},
+}
+
+func wantShop() *App {
+	appEnv := map[string]string{
+		"DATABASE": "/app/data/shop.db", "REDIS_URL": "redis://shop-redis:6379/0", "SECRET_KEY": "made-up",
+		"MODE": "production", "PRICE": "$5", "WORKERS": "2", "DEBUG": "no",
+		// From the drill's variables, in place of prod.env.
+		"TAG": "1.4", "SMTP_HOST": "nowhere",
+	}
+	return &App{
+		DatabaseVolume: "data0", DatabasePath: "shop.db", EmptyVolumes: []string{"data1", "data2"},
+		Services: []Service{
+			{
+				Name: "redis", Image: "redis:7", Aliases: []string{"shop-redis"}, Env: map[string]string{},
+				Mounts: []Mount{{"data2", "/data", false}},
+				Health: &Health{Test: []string{"CMD-SHELL", "redis-cli ping"}, Interval: 5 * time.Second},
+			},
+			{
+				Name: "web", Image: "shop/app:1.4", Aliases: []string{"shop-web"}, Env: appEnv,
+				Command:   []string{"gunicorn", "--bind", "0.0.0.0:8000", "shop:make_app()"},
+				Tmpfs:     []string{"/tmp"},
+				Mounts:    []Mount{{"data0", "/app/data", false}, {"data1", "/app/uploads", true}},
+				DependsOn: []Dependency{{"redis", "service_healthy"}},
+				Health: &Health{
+					Test:     []string{"CMD", "curl", "-f", "http://localhost:8000/health"},
+					Interval: 90 * time.Second, Timeout: 5 * time.Second, StartPeriod: 10 * time.Second, Retries: 3,
+				},
+			},
+			{
+				Name: "worker", Image: "shop/app:1.4", Entrypoint: []string{"python", "-m"}, Command: []string{"shop.worker"},
+				Env:  map[string]string{"SECRET_KEY": "made-up", "DATABASE": "/data/shop.db", "SMTP": "nowhere:25"},
+				User: "1000:1000", WorkDir: "/app", Init: true, ReadOnly: true,
+				// The same data as web has, at the path this service uses.
+				Mounts:    []Mount{{"data0", "/data", false}},
+				DependsOn: []Dependency{{"redis", "service_started"}},
+			},
+		},
+	}
+}
+
+func assertApp(t *testing.T, got, want *App) {
+	t.Helper()
+	if reflect.DeepEqual(got, want) {
+		return
+	}
+	a, _ := json.MarshalIndent(got, "", " ")
+	b, _ := json.MarshalIndent(want, "", " ")
+	t.Errorf("got:\n%s\nwant:\n%s", a, b)
+}
+
+func TestReadShop(t *testing.T) {
+	got, err := Read(testdata(t, "shop.json"), []string{"web"}, shopOptions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertApp(t, got, wantShop())
+}
+
+// The real docker compose must lead to the same app as the saved answer.
+func TestLoadWithRealCompose(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		if os.Getenv("RECOVERPROOF_REQUIRE_DOCKER") != "" {
+			t.Fatal("app drills are for Linux")
+		}
+		t.Skip("app drills are for Linux")
+	}
+	// Compose must not see any of these.
+	dir := t.TempDir()
+	t.Setenv("MODE", "from-the-shell")
+	t.Setenv("COMPOSE_PROFILES", "x")
+	for name, data := range map[string]string{
+		"docker-compose.yml": string(testdata(t, "shop.yml")), ".env": "MODE=from-dot-env\n", "prod.env": "REAL_SECRET=1\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Chdir(dir)
+	e, err := docker.Find(context.Background(), t.TempDir())
+	if err != nil {
+		if os.Getenv("RECOVERPROOF_REQUIRE_DOCKER") != "" {
+			t.Fatal(err)
+		}
+		t.Skip(err)
+	}
+	small, err := Reduce(testdata(t, "shop.yml"), shopOptions.Services, shopOptions.Env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := e.ComposeConfig(context.Background(), small.YAML, shopOptions.Env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("docker compose config:\n%s", raw)
+	got, err := Load(context.Background(), e, "docker-compose.yml", shopOptions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertApp(t, got, wantShop())
+
+	// Compose's own errors can quote the file.
+	_, err = e.ComposeConfig(context.Background(), []byte("services: {web: {image: 'a', init: s3cr3t}}"), nil)
+	if err == nil || strings.Contains(err.Error(), "s3cr3t") {
+		t.Errorf("got %v, want an error without the value", err)
+	}
+}
+
+func TestReadRefuses(t *testing.T) {
+	// one is an app with one service, its database mounted, and more fields.
+	one := func(fields string) string {
+		return `{"name":"x","services":{"web":{"image":"a","volumes":[{"type":"volume","source":"db","target":"/data"}]` + fields + `}}}`
+	}
+	mounts := func(volumes string) string {
+		return `{"name":"x","services":{"web":{"image":"a","volumes":[` + volumes + `]}}}`
+	}
+	const db = `{"type":"volume","source":"db","target":"/data"}`
+	for _, tt := range []struct {
+		name, json, want string
+		empty            []string
+	}{
+		{"unknown field", one(`,"privileged":true`), "does not know", nil},
+		{"unknown mount option", mounts(`{"type":"volume","source":"db","target":"/data","teleport":1}`), "does not know", nil},
+		{"not JSON", "time=... level=warning", "does not know", nil},
+		{"service left out", `{"name":"x","services":{}}`, "left it out", nil},
+		{"variable without a value", one(`,"environment":{"TOKEN":null}`), "variable TOKEN", nil},
+		{"unknown condition", one(`,"depends_on":{"web":{"condition":"service_shiny","required":true}}`), "unknown condition", nil},
+		{"circle", one(`,"depends_on":{"web":{"condition":"service_started","required":true}}`), "circle", nil},
+		{"dependency not chosen", one(`,"depends_on":{"db":{"condition":"service_started","required":true}}`), "not in app.services", nil},
+		{"bad duration", one(`,"healthcheck":{"test":["CMD","x"],"interval":"soon"}`), "healthcheck.interval", nil},
+		{"bad health test", one(`,"healthcheck":{"test":["RUN","x"]}`), "healthcheck.test", nil},
+		{"database not mounted", mounts(`{"type":"volume","source":"db","target":"/elsewhere"}`), "no mount of the chosen services", []string{"web:/elsewhere"}},
+		{"similar path", mounts(`{"type":"volume","source":"db","target":"/dat"}`), "no mount of the chosen services", []string{"web:/dat"}},
+		{"database file by itself", mounts(`{"type":"bind","source":"/x/app.db","target":"/data/app.db"}`), "mount its folder", nil},
+		{"database in memory", mounts(`{"type":"tmpfs","target":"/data"}`), "cannot hold it", nil},
+		{"live folder", mounts(db + `,{"type":"bind","source":"/srv/uploads","target":"/uploads"}`), "no copy of what is mounted at /uploads", nil},
+		{"docker socket", mounts(db + `,{"type":"bind","source":"/var/run/docker.sock","target":"/var/run/docker.sock"}`), "no copy", nil},
+		{"named pipe", mounts(db + `,{"type":"npipe","source":"x","target":"/p"}`), "no copy", []string{"web:/p"}},
+		{"part of a volume", mounts(`{"type":"volume","source":"db","target":"/data","volume":{"subpath":"a"}}`), "part of a volume", nil},
+		{"database as empty", one(""), "cannot start empty", []string{"web:/data"}},
+		{"nothing there to be empty", one(""), "web:/cahce is not a mount", []string{"web:/cahce"}},
+		{"empty mount without its service", mounts(db + `,{"type":"volume","source":"c","target":"/cache"}`), "add web:/cache to", []string{"/cache"}},
+		{"single dollar sign", one(`,"user":"a$b"`), "does not know", nil},
+		{"mount over everything", mounts(db + `,{"type":"volume","source":"x","target":"/"}`), "no usable path", nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := Read([]byte(tt.json), nil, Options{Services: []string{"web"}, Database: "/data/app.db", StartEmpty: tt.empty})
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("got %v, want an error with %q", err, tt.want)
+			}
+			if err != nil && strings.Contains(err.Error(), "/srv/") {
+				t.Error("the error shows a path on the host")
+			}
+		})
+	}
+	for _, bad := range []string{"", "/", "data/app.db", "/data/../app.db", "/data/app.db/"} {
+		if _, err := Read([]byte(one("")), nil, Options{Services: []string{"web"}, Database: bad}); err == nil || !strings.Contains(err.Error(), "absolute path") {
+			t.Errorf("database %q: got %v", bad, err)
+		}
+	}
+}
+
+type fakeCompose struct{ err error }
+
+func (f fakeCompose) ComposeConfig(context.Context, []byte, map[string]string) ([]byte, error) {
+	return nil, f.err
+}
+
+func TestLoadChecksTheFileFirst(t *testing.T) {
+	dir := t.TempDir()
+	big := filepath.Join(dir, "big.yml")
+	if err := os.WriteFile(big, make([]byte, maxFile+1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	risky := filepath.Join(dir, "risky.yml")
+	if err := os.WriteFile(risky, []byte("services: {web: {image: a, privileged: true}}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reached := errors.New("docker compose was run")
+	for _, name := range []string{big, risky, dir, filepath.Join(dir, "missing.yml")} {
+		if _, err := Load(context.Background(), fakeCompose{reached}, name, Options{Services: []string{"web"}}); err == nil || errors.Is(err, reached) {
+			t.Errorf("%s: got %v, want a refusal before docker compose runs", filepath.Base(name), err)
+		}
+	}
+}
