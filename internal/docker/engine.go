@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -113,8 +114,14 @@ func find(ctx context.Context, dir, program, goos string) (*Engine, error) {
 
 // run runs docker and returns what it printed, trimmed.
 func (e *Engine) run(ctx context.Context, args ...string) (string, error) {
+	return e.runInput(ctx, nil, args...)
+}
+
+// runInput is run with something for docker to read.
+func (e *Engine) runInput(ctx context.Context, stdin io.Reader, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, e.program, args...) // #nosec G204 -- the user's docker, with arguments built here.
 	cmd.Env = e.env
+	cmd.Stdin = stdin
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	cmd.WaitDelay = 2 * time.Second
