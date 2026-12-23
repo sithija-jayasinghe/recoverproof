@@ -11,9 +11,11 @@ import (
 
 	"github.com/sithija-jayasinghe/recoverproof/internal/config"
 
-	// Pure-Go SQLite driver, registered as "sqlite3". Only this file knows
-	// which driver is used.
-	_ "github.com/ncruces/go-sqlite3/driver"
+	// Pure-Go SQLite driver. Only this file knows which driver is used.
+	"github.com/ncruces/go-sqlite3"
+	"github.com/ncruces/go-sqlite3/driver"
+	"github.com/ncruces/go-sqlite3/ext/fts5"
+	"github.com/ncruces/go-sqlite3/ext/rtree"
 )
 
 // openSandbox opens the sandbox copy of the database.
@@ -31,7 +33,8 @@ func openSandbox(ctx context.Context, path string) (*sql.DB, error) {
 	q.Add("_pragma", "mmap_size(0)")
 	u := url.URL{Scheme: "file", Path: path, RawQuery: q.Encode()}
 
-	db, err := sql.Open("sqlite3", u.String())
+	// setUpSandbox runs after the pragmas above, on every new connection.
+	db, err := driver.Open(u.String(), setUpSandbox)
 	if err != nil {
 		return nil, err
 	}
@@ -43,6 +46,13 @@ func openSandbox(ctx context.Context, path string) (*sql.DB, error) {
 		return nil, fmt.Errorf("cannot open as a SQLite database: %w", err)
 	}
 	return db, nil
+}
+
+// setUpSandbox prepares a new connection to the restored copy.
+func setUpSandbox(c *sqlite3.Conn) error {
+	// Without these modules, SQLite cannot read full-text and R-Tree tables,
+	// and integrity_check passes over their indexes without checking them.
+	return errors.Join(fts5.Register(c), rtree.Register(c))
 }
 
 // checkIntegrity runs PRAGMA integrity_check. It passes only when SQLite
