@@ -7,6 +7,21 @@ change the config or report format.
 
 ## [Unreleased]
 
+### Added
+
+- App drills: with `app` in the config, a drill starts your app on the
+  restored database, in a network that is proven to be closed, and checks its
+  pages. For apps that use SQLite and Docker Compose, on Linux with Docker
+  Engine 28 or newer. See "App drills" in the README.
+- A Flask sample app to try it with, in `examples/flask-app`.
+- `app` in the report: the Docker version, the time to ready and the image
+  IDs, or `null` without an app.
+
+### Changed
+
+- The roadmap: restoring the app's files moves to v0.4 and backup security
+  checks to v0.5.
+
 ## [0.2.2] - 2026-12-23
 
 Bug fixes. Upgrade if a config has a `---` line, if you rely on alerts, or

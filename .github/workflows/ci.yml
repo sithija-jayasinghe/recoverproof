@@ -46,6 +46,42 @@ jobs:
             CGO_ENABLED=0 GOOS="${target%/*}" GOARCH="${target#*/}" go build -trimpath -o /dev/null ./cmd/recoverproof
           done
 
+  # Drill the sample app as its README says, then lose a record and check
+  # that the drill notices.
+  example:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Build Recoverproof
+        run: CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/recoverproof" ./cmd/recoverproof
+      - name: Build the sample app
+        working-directory: examples/flask-app
+        run: docker build --tag recoverproof-example-flask .
+      - name: Drill a good backup
+        working-directory: examples/flask-app
+        run: |
+          python3 make_backup.py
+          "$RUNNER_TEMP/recoverproof" drill --config drill.yml --trigger ci
+          python3 -c 'import json; r = json.load(open("recoverproof-report.json")); print(json.dumps(r["app"], indent=2)); [print(c["status"], c["name"], "-", c["detail"]) for c in r["checks"]]'
+      - name: Show the app's log
+        if: failure()
+        run: cat examples/flask-app/app.log
+      - name: Drill a backup that lost a record
+        working-directory: examples/flask-app
+        run: |
+          python3 -c 'import sqlite3; c = sqlite3.connect("backup.db"); c.execute("DELETE FROM leads WHERE id = 2"); c.commit()'
+          if "$RUNNER_TEMP/recoverproof" drill --config drill.yml --trigger ci 2> errors.txt; then
+            echo "::error::the drill passed without the record"
+            exit 1
+          fi
+          cat errors.txt
+          grep -q "app.page.a known lead: got status 404, want 200" errors.txt
+
   # The releases ship macOS and Windows binaries, so the tests run there too.
   # The race detector and the real Litestream test stay in the job above.
   test-os:

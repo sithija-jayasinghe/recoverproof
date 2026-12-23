@@ -17,12 +17,14 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/sithija-jayasinghe/recoverproof/internal/appdrill"
 	"github.com/sithija-jayasinghe/recoverproof/internal/s3"
 )
 
@@ -34,6 +36,46 @@ type Config struct {
 	Timeout Duration `yaml:"timeout"`
 	Report  Report   `yaml:"report"`
 	Notify  *Notify  `yaml:"notify"`
+	App     *App     `yaml:"app"`
+}
+
+// App starts the user's app on the restored data and checks that it works.
+type App struct {
+	// ComposeFile is the app's Docker Compose file. It is read, never run.
+	ComposeFile string `yaml:"compose_file"`
+	// Services are the services to start.
+	Services []string `yaml:"services"`
+	// EnvFile holds made-up values for the drill, in place of the real ones.
+	EnvFile string `yaml:"env_file"`
+	// Database is where the app expects its database in the container.
+	Database string `yaml:"database"`
+	// StartEmpty lists mounts the app can do without the data of, as
+	// SERVICE:/path.
+	StartEmpty []string `yaml:"start_empty"`
+	// ReadyWithin is how long the app may take to start.
+	ReadyWithin Duration `yaml:"ready_within"`
+	// Logs is a file for what the app printed. It can hold personal data, so
+	// nothing is kept unless this is set.
+	Logs string `yaml:"logs"`
+	// Pages are the pages to check.
+	Pages []Page `yaml:"pages"`
+}
+
+// Page is one page of the app, and what it must be like.
+type Page struct {
+	Name    string            `yaml:"name"`
+	Service string            `yaml:"service"`
+	Port    int               `yaml:"port"`
+	Path    string            `yaml:"path"`
+	Headers map[string]string `yaml:"headers"`
+	// Status is the expected status code, 200 by default.
+	Status   int    `yaml:"status"`
+	Contains string `yaml:"contains"`
+}
+
+// Smoke is the page in the form the drill runs.
+func (p Page) Smoke() appdrill.Smoke {
+	return appdrill.Smoke{Service: p.Service, Port: p.Port, Path: p.Path, Headers: p.Headers, Status: p.Status, Contains: p.Contains}
 }
 
 // Source says where the backup comes from: a local Path or an S3 object.
@@ -165,6 +207,7 @@ var envName = regexp.MustCompile(`^[A-Z_][A-Z0-9_]{0,127}$`)
 
 const (
 	defaultTimeout    = 30 * time.Minute
+	defaultReady      = 2 * time.Minute
 	defaultReportPath = "recoverproof-report.json"
 	defaultMaxSize    = 10 << 30 // 10 GiB
 )
@@ -185,11 +228,6 @@ func (c Checks) Count() int {
 		n++
 	}
 	return n
-}
-
-// notYet lists keys from the planned format that this version does not run.
-var notYet = map[string]string{
-	"app": "app drills (starting your app against the restored data) are planned for v0.3",
 }
 
 var drillName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,62}$`)
@@ -236,16 +274,6 @@ func AlertTarget(path string) (drill string, n *Notify) {
 
 // Parse decodes and validates config data. Relative paths are left as they are.
 func Parse(data []byte) (*Config, error) {
-	var top map[string]yaml.Node
-	if err := yaml.Unmarshal(data, &top); err != nil {
-		return nil, fmt.Errorf("config: %w", err)
-	}
-	for key, why := range notYet {
-		if _, ok := top[key]; ok {
-			return nil, fmt.Errorf("config: %q is not supported yet: %s", key, why)
-		}
-	}
-
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
 	var cfg Config
@@ -256,6 +284,16 @@ func Parse(data []byte) (*Config, error) {
 	// be dropped without a word, and with it the checks it holds.
 	if err := dec.Decode(new(yaml.Node)); !errors.Is(err, io.EOF) {
 		return nil, errors.New(`config: only one YAML document is allowed; remove the "---" line and what follows it, or merge the two`)
+	}
+	if cfg.App != nil {
+		if cfg.App.ReadyWithin == 0 {
+			cfg.App.ReadyWithin = Duration(defaultReady)
+		}
+		for i := range cfg.App.Pages {
+			if cfg.App.Pages[i].Status == 0 {
+				cfg.App.Pages[i].Status = 200
+			}
+		}
 	}
 	if err := cfg.validate(); err != nil {
 		return nil, err
@@ -362,6 +400,9 @@ func (c *Config) validate() error {
 	if c.Notify != nil {
 		errs = append(errs, c.Notify.validate()...)
 	}
+	if c.App != nil {
+		errs = append(errs, c.App.validate()...)
+	}
 	return errors.Join(errs...)
 }
 
@@ -372,6 +413,53 @@ func (c *Config) resolvePaths(base string) {
 	if !filepath.IsAbs(c.Report.Path) {
 		c.Report.Path = filepath.Join(base, c.Report.Path)
 	}
+	if a := c.App; a != nil {
+		if !filepath.IsAbs(a.ComposeFile) {
+			a.ComposeFile = filepath.Join(base, a.ComposeFile)
+		}
+		if a.Logs != "" && !filepath.IsAbs(a.Logs) {
+			a.Logs = filepath.Join(base, a.Logs)
+		}
+		if a.EnvFile != "" && !filepath.IsAbs(a.EnvFile) {
+			a.EnvFile = filepath.Join(base, a.EnvFile)
+		}
+	}
+}
+
+func (a *App) validate() []error {
+	var errs []error
+	add := func(format string, v ...any) { errs = append(errs, fmt.Errorf(format, v...)) }
+	if a.ComposeFile == "" {
+		add("app.compose_file: required")
+	}
+	if len(a.Services) == 0 {
+		add("app.services: list the services to start")
+	}
+	if !strings.HasPrefix(a.Database, "/") {
+		add("app.database: where the app expects its database in the container, such as /app/data/app.db")
+	}
+	if a.ReadyWithin < 0 {
+		add("app.ready_within: must not be negative")
+	}
+	// An app that starts and is never looked at proves little.
+	if len(a.Pages) == 0 {
+		add("app.pages: list at least one page to check")
+	}
+	seen := map[string]bool{}
+	for i, p := range a.Pages {
+		if p.Name == "" {
+			add("app.pages[%d]: needs a name for the report", i)
+		} else if seen[p.Name] {
+			add("app.pages[%d]: the name is used twice", i)
+		}
+		seen[p.Name] = true
+		if !slices.Contains(a.Services, p.Service) {
+			add("app.pages[%d]: service must be one of app.services", i)
+		} else if _, err := p.Smoke().URL(); err != nil {
+			add("app.pages[%d]: %w", i, err)
+		}
+	}
+	return errs
 }
 
 func (n *Notify) validate() []error {

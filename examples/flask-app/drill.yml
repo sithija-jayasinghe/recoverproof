@@ -1,0 +1,43 @@
+# Restores backup.db, starts the app on it in a closed-off network, and
+# checks its pages. See README.md in this folder.
+drill: example-flask-app
+
+source:
+  type: sqlite
+  path: ./backup.db
+
+checks:
+  min_rows:
+    leads: 1
+  freshness:
+    query: SELECT MAX(created_at) FROM leads
+    max_age: 1d
+
+app:
+  # Read for how to start the app. It is never run itself.
+  compose_file: ./docker-compose.yml
+  services: [web]
+  # Used in place of the .env that the Compose file names.
+  env_file: ./drill.env
+  # Where the app expects its database, in the container.
+  database: /app/data/leads.db
+  ready_within: 1m
+  # What the app printed, for finding out why it failed. This can hold
+  # personal data, so nothing is kept unless you ask. It is never sent.
+  logs: ./app.log
+  pages:
+    - name: health
+      service: web
+      port: 8000
+      path: /health
+    # A record that must still be there after a restore.
+    - name: a known lead
+      service: web
+      port: 8000
+      path: /leads/2
+      contains: Grace O'Sample
+
+timeout: 5m
+
+report:
+  path: ./recoverproof-report.json

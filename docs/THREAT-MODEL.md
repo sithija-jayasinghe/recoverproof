@@ -9,7 +9,8 @@ should have a test.
   archives, on disk or in S3-compatible storage.
 - **Credentials** (read): storage keys, decryption keys, app env files for the
   sandbox.
-- **Docker** (control): starts and removes sandbox containers and networks.
+- **Docker** (control): starts and removes a drill's containers, networks,
+  volumes and two small images.
 - **Reports and notifications** (write): JSON reports on disk, Slack and
   webhook messages.
 
@@ -27,7 +28,12 @@ comes with a later feature.
 
 | Threat | Control | State |
 |---|---|---|
-| A drill reaches production (wrong host, shared network) | Sandbox containers run on an internal Docker network with no external route; config refuses production-looking targets. | Planned (app drills) |
+| The restored app reaches production, email, payments or this machine | Containers are only on the drill's own network: `internal`, in Docker's `isolated` gateway mode. Before the app starts, every drill proves from inside that there is no gateway, second network, IPv6 address or answer from the internet, the cloud metadata service or outside names, and that this machine has no address there. If it can't tell, the drill fails. The proof is tested on open networks, where it must fail. If Recoverproof itself runs in a container, it can't see the real machine's addresses, and only Docker's own isolation covers that part. | Done |
+| A drill replaces, changes or deletes the live app on the same Docker | Random names, never the app's; everything carries the drill's label, and only labelled things are started or removed. Tested beside a live copy of the same app: its container, network, volume and data stay identical. | Done |
+| The restored app gets live data, real secrets or rights on this machine | The Compose file is checked against a list of known fields before Docker sees it, and the original is never run. `.env` and `env_file` are not read, the user's folders and volumes are never mounted, and privileges, devices, host namespaces, the Docker socket and unknown fields are refused. Tested field by field, with fuzzing, and against the real docker compose. | Done |
+| A drill runs on the wrong Docker | Only a local engine, 28 or newer, on Linux; its address is in the report. Remote engines, Podman, Docker Desktop and rootless Docker are refused. The user's Docker settings are read only for the address. Tested. | Done |
+| The app is tested on other data than the drill checked | The app's copy is compared with the hash from the restore while it is copied. What the app writes stays in its copy. Tested. | Done |
+| Page text or app logs leak | The expected text goes in through standard input, not arguments, and what was found is reported without it. Health check output is dropped. App logs stay on this machine, go away with the container, and are only kept in a file (mode 0600) if the user names one. Tested. | Done |
 | A drill changes or deletes backups | The backup is only read and copied into a private 0700 sandbox; SQLite opens the copy, never the original. Tests check the backup's hash is unchanged and no files appear beside it. The delete-denied security check will use a separate test object. | Done (SQLite) |
 | Custom SQL changes data, so later checks test something else than the backup | A SQLite authorizer vets every statement before it runs and allows reading only: no writes, no `ATTACH`, no pragma that changes a setting. Every connection is `query_only` as well. Tested, including attempts to switch `query_only` off. | Done |
 | A hostile backup file attacks the drill | `trusted_schema=OFF`, `cell_size_check=ON`, memory-mapped I/O off; pure-Go SQLite (no C code). | Done |
@@ -37,8 +43,8 @@ comes with a later feature.
 | A notification fails silently | Every notification's outcome (sent, skipped, failed) is recorded in the report; an unset variable, refused URL or delivery error makes the run exit 1 even when the drill passed. A report that cannot be written fails the run and is part of the alert. An interrupted drill and an invalid config (if its notify block is usable) are sent too; the latter without quoting the file. Tested. | Done |
 | Text in a Slack message pings people or adds links (a check named `<!channel>`) | `&`, `<` and `>` in check names and details and the backup path are escaped (drill names are limited to letters, digits, `.`, `_` and `-`), so Slack shows them as text; only Recoverproof's own emoji and bold are markup. Tested. | Done |
 | Webhook URLs leak (a Slack URL is enough to post to the channel) | The config holds only environment variable names, and a URL in the config is rejected. URLs never appear in errors, stderr or the report, and response bodies are never echoed. https only (http for localhost), no redirects. Tested with a secret in the URL path. | Done |
-| Leftover sandboxes holding restored data | The sandbox is removed on every path, including failure, timeout and Ctrl-C, and the drill fails if it cannot be removed. A killed drill's sandbox carries an expiry time and is removed by a later drill; until then the restored data stays in the temp directory, readable only by the user who ran the drill. Tested. | Done (SQLite) |
-| A malicious or corrupted backup attacks the host | Restores of server databases will run inside containers with resource limits and no host mounts beyond the backup file. | Planned |
+| Leftover sandboxes holding restored data | The sandbox is removed on every path, including failure, timeout and Ctrl-C, and the drill fails if it cannot be removed. A killed drill's sandbox carries an expiry time and is removed by a later drill; until then the restored data stays in the temp directory, readable only by the user who ran the drill. An app drill's containers, volumes, networks and images carry the same expiry time in a label and are swept the same way. Tested. | Done |
+| A malicious or corrupted backup attacks the host | SQLite is pure Go, with limits as above. The app that reads the data runs in a container with no host mounts, no new privileges, and limits on memory, CPU and processes. Restores of server databases will run in containers too. | Partly (server databases planned) |
 | S3 credentials leak | Read only from environment variables, never from the config (an access key in the config is rejected). Never written to reports or errors; S3 error messages are not copied either. Tested. | Done |
 | A drill writes to or deletes from the backup bucket | The S3 client has no upload or delete code at all: it only lists, sends HEAD and GET. Use a read-only key. Tested (only GET and HEAD are sent). | Done |
 | Signed requests sent to the wrong host or in clear text | Plain http is refused except for localhost; redirects are refused; TLS 1.2+. Tested. | Done |
@@ -49,5 +55,8 @@ comes with a later feature.
 
 ## Out of scope
 
+- An attacker who can already use Docker on this machine. That amounts to full
+  control of it, and app drills need the same access.
+- Bugs in Docker or the kernel that let a container break out.
 - Protecting backups that are already stolen (use encryption at rest).
 - Proving the backup *process* is correct beyond what the restored data shows.

@@ -110,6 +110,26 @@ func (p *Project) owns(container string) error {
 	return nil
 }
 
+// maxLogs is how much of a container's log is kept, counted from its end.
+const maxLogs = "5000"
+
+// Logs writes what a service printed to w. That can hold personal data, so
+// it is only for a file that the user asked for.
+func (p *Project) Logs(ctx context.Context, service string, w io.Writer) error {
+	full, err := p.name(service)
+	if err != nil {
+		return err
+	}
+	cmd := exec.CommandContext(ctx, p.engine.program, "logs", "--tail", maxLogs, full) // #nosec G204 -- the user's docker, for the drill's own container.
+	cmd.Env = p.engine.env
+	cmd.Stdout, cmd.Stderr = w, w
+	cmd.WaitDelay = 2 * time.Second
+	if err := cmd.Run(); err != nil {
+		return errors.New("docker could not read the log of service " + service)
+	}
+	return nil
+}
+
 // State is how a container is doing.
 type State struct {
 	Running   bool

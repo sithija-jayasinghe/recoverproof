@@ -1,0 +1,6 @@
+data/
+.env
+backup.db
+recoverproof-report.json
+__pycache__/
+app.log

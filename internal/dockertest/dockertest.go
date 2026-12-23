@@ -6,12 +6,15 @@ import (
 	"bytes"
 	"crypto/rand"
 	"encoding/hex"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 // Require skips where the test cannot run. CI sets
@@ -25,12 +28,45 @@ func Require(t testing.TB) {
 		why = "docker is not usable: " + strings.TrimSpace(string(out)+" "+err.Error())
 	} else {
 		t.Logf("Docker Engine %s", bytes.TrimSpace(out))
+		takeTurns(t)
 		return
 	}
 	if os.Getenv("RECOVERPROOF_REQUIRE_DOCKER") != "" {
 		t.Fatal(why)
 	}
 	t.Skip(why)
+}
+
+var (
+	turn    sync.Mutex
+	holders int
+	lock    net.Listener
+)
+
+// takeTurns makes tests in different packages, which go test runs at the same
+// time, use Docker one after the other. They share one engine, and a drill
+// sweeps up what it finds expired, whoever made it. Holding a port works
+// between processes, and is let go of even when a test crashes.
+func takeTurns(t testing.TB) {
+	t.Helper()
+	turn.Lock()
+	defer turn.Unlock()
+	for holders == 0 {
+		l, err := net.Listen("tcp", "127.0.0.1:47391")
+		if err == nil {
+			lock = l
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	holders++
+	t.Cleanup(func() {
+		turn.Lock()
+		defer turn.Unlock()
+		if holders--; holders == 0 {
+			_ = lock.Close()
+		}
+	})
 }
 
 // Run runs docker and returns what it printed, trimmed.
