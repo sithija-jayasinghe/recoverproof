@@ -35,6 +35,30 @@ type Running struct {
 	Images map[string]string
 	// Containers maps each service to its container.
 	Containers map[string]string
+
+	// finishes marks the services that were meant to stop.
+	finishes map[string]bool
+}
+
+// StillUp fails if a service has stopped since Start. A page can be right
+// just before the app falls over.
+func (r *Running) StillUp(ctx context.Context, p *docker.Project) error {
+	var errs []error
+	for name, container := range r.Containers {
+		if r.finishes[name] {
+			continue
+		}
+		state, err := p.State(ctx, container)
+		switch {
+		case err != nil:
+			errs = append(errs, fmt.Errorf("service %s: %w", name, err))
+		case state.OOMKilled:
+			errs = append(errs, fmt.Errorf("service %s ran out of memory", name))
+		case !state.Running:
+			errs = append(errs, fmt.Errorf("service %s stopped (exit code %d)", name, state.ExitCode))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 const (
@@ -115,6 +139,7 @@ func Start(ctx context.Context, e *docker.Engine, p *docker.Project, app *compos
 		return nil, err
 	}
 	run.ReadyAfter = time.Since(began)
+	run.finishes = w.finishes
 	return run, nil
 }
 
