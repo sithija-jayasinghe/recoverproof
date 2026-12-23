@@ -84,12 +84,13 @@ func TestLoadWithRealCompose(t *testing.T) {
 		}
 		t.Skip("app drills are for Linux")
 	}
+	file := testdata(t, "shop.yml")
 	// Compose must not see any of these.
 	dir := t.TempDir()
 	t.Setenv("MODE", "from-the-shell")
 	t.Setenv("COMPOSE_PROFILES", "x")
 	for name, data := range map[string]string{
-		"docker-compose.yml": string(testdata(t, "shop.yml")), ".env": "MODE=from-dot-env\n", "prod.env": "REAL_SECRET=1\n",
+		"docker-compose.yml": string(file), ".env": "MODE=from-dot-env\n", "prod.env": "REAL_SECRET=1\n",
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o600); err != nil {
 			t.Fatal(err)
@@ -103,7 +104,7 @@ func TestLoadWithRealCompose(t *testing.T) {
 		}
 		t.Skip(err)
 	}
-	small, err := Reduce(testdata(t, "shop.yml"), shopOptions.Services, shopOptions.Env)
+	small, err := Reduce(file, shopOptions.Services, shopOptions.Env)
 	if err != nil {
 		t.Fatal(err)
 	}
