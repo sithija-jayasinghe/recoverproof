@@ -1,0 +1,108 @@
+package docker
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os/exec"
+	"strings"
+	"time"
+)
+
+// Image is an image that is already on this machine.
+type Image struct {
+	// ID is the hash of the image, which does not change when a tag moves.
+	ID string
+	// Health is the image's own health check, in Docker's form, or nil.
+	Health []string
+}
+
+// FindImage looks up an image without downloading it.
+func (e *Engine) FindImage(ctx context.Context, name string) (*Image, error) {
+	if name == "" || strings.HasPrefix(name, "-") {
+		return nil, errors.New("not a usable image name")
+	}
+	var got []struct {
+		ID     string
+		Config struct{ Healthcheck struct{ Test []string } }
+	}
+	if err := e.runJSON(ctx, &got, "image", "inspect", name); err != nil {
+		if ctx.Err() != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("the image %s is not on this machine, and a drill does not download images; run docker pull first", truncate(name, 200))
+	}
+	if len(got) != 1 || got[0].ID == "" {
+		return nil, errors.New("docker did not describe the image")
+	}
+	return &Image{ID: got[0].ID, Health: got[0].Config.Healthcheck.Test}, nil
+}
+
+// ImportImage makes an image for the drill out of a tar archive, and returns
+// its name. It is removed with the rest of the drill.
+func (p *Project) ImportImage(ctx context.Context, name string, archive io.Reader) (string, error) {
+	if !partName.MatchString(name) {
+		return "", fmt.Errorf("%q cannot be used as a name", truncate(name, 60))
+	}
+	full := p.ID + ":" + name
+	args := []string{"import"}
+	for _, l := range p.labels() {
+		if l != "--label" {
+			args = append(args, "--change", "LABEL "+l)
+		}
+	}
+	_, err := p.engine.runInput(ctx, archive, append(args, "-", full)...)
+	return full, err
+}
+
+// CopyInto unpacks a tar archive into a folder of a container, which does
+// not have to be running.
+func (p *Project) CopyInto(ctx context.Context, container, folder string, archive io.Reader) error {
+	if err := p.owns(container); err != nil {
+		return err
+	}
+	_, err := p.engine.runInput(ctx, archive, "cp", "-", container+":"+folder)
+	return err
+}
+
+func (p *Project) owns(container string) error {
+	if !strings.HasPrefix(container, p.ID+"-") {
+		return errors.New("that container is not part of this drill")
+	}
+	return nil
+}
+
+// State is how a container is doing.
+type State struct {
+	Running   bool
+	ExitCode  int
+	OOMKilled bool
+}
+
+// State reads how a container is doing.
+func (p *Project) State(ctx context.Context, container string) (State, error) {
+	var s State
+	if err := p.owns(container); err != nil {
+		return s, err
+	}
+	return s, p.engine.runJSON(ctx, &s, "container", "inspect", "--format", "{{json .State}}", container)
+}
+
+// Exec runs a command in a running container and reports whether it
+// succeeded. What it prints is dropped, because it can hold personal data.
+func (p *Project) Exec(ctx context.Context, container string, timeout time.Duration, command []string) (bool, error) {
+	if err := p.owns(container); err != nil {
+		return false, err
+	}
+	limited, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	cmd := exec.CommandContext(limited, p.engine.program, append([]string{"exec", container}, command...)...) // #nosec G204 -- the user's docker, in the drill's own container.
+	cmd.Env = p.engine.env
+	cmd.WaitDelay = 2 * time.Second
+	err := cmd.Run()
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	return err == nil, nil
+}

@@ -93,19 +93,38 @@ func (p *Project) CreateVolume(ctx context.Context, name string) (string, error)
 // networking, privileges, devices or host directories.
 type Container struct {
 	// Name is also how other containers in the drill reach this one.
-	Name    string
+	Name string
+	// Aliases are other names for it.
+	Aliases []string
 	Image   string
-	Command []string
-	Env     map[string]string
-	// Volumes maps a volume from CreateVolume to a path in the container.
-	Volumes map[string]string
+	// Entrypoint and Command replace the image's own when they are not nil.
+	Entrypoint []string
+	Command    []string
+	Env        map[string]string
+	// User and WorkDir replace the image's own when they are not empty.
+	User    string
+	WorkDir string
+	// Init runs a small init process in front of the command.
+	Init     bool
+	ReadOnly bool
+	// Tmpfs are paths kept in memory, with docker's options, if any.
+	Tmpfs  []string
+	Mounts []Mount
 	// Locked is for containers that need nothing from the system: no
 	// capabilities, no root, a read-only filesystem.
 	Locked bool
 }
 
+// Mount puts a volume from CreateVolume at a path in the container.
+type Mount struct {
+	Volume   string
+	Target   string
+	ReadOnly bool
+}
+
 var (
 	partName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,40}$`)
+	hostName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$`)
 	envName  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 )
 
@@ -137,20 +156,57 @@ func (p *Project) Create(ctx context.Context, c Container) (string, error) {
 		// here and go away with the container.
 		"--log-driver", "json-file", "--log-opt", "max-size=10m",
 		"--restart", "no",
+		// The drill runs the health check itself: see Exec.
+		"--no-healthcheck",
 		"--security-opt", "no-new-privileges",
 		"--cap-drop", "NET_RAW", "--cap-drop", "MKNOD",
 		"--pids-limit", "512", "--memory", "2g", "--cpus", "2",
 	)
 	if c.Locked {
-		args = append(args, "--cap-drop", "ALL", "--read-only", "--user", "65534:65534")
+		c.User, c.ReadOnly = "65534:65534", true
+		args = append(args, "--cap-drop", "ALL")
 	}
-	for _, volume := range sortedKeys(c.Volumes) {
-		path := c.Volumes[volume]
-		// A comma would add options to the mount.
-		if !strings.HasPrefix(volume, p.ID+"-") || !strings.HasPrefix(path, "/") || strings.ContainsAny(path, ",\"\n") {
-			return "", fmt.Errorf("cannot mount a volume at %q", truncate(path, 100))
+	for _, alias := range c.Aliases {
+		if !hostName.MatchString(alias) {
+			return "", fmt.Errorf("%q cannot be used as a name", truncate(alias, 60))
 		}
-		args = append(args, "--mount", "type=volume,source="+volume+",target="+path)
+		args = append(args, "--network-alias", alias)
+	}
+	for _, m := range c.Mounts {
+		// A comma would add options to the mount.
+		if !strings.HasPrefix(m.Volume, p.ID+"-") || !strings.HasPrefix(m.Target, "/") || strings.ContainsAny(m.Target, ",\"\n") {
+			return "", fmt.Errorf("cannot mount a volume at %q", truncate(m.Target, 100))
+		}
+		mount := "type=volume,source=" + m.Volume + ",target=" + m.Target
+		if m.ReadOnly {
+			mount += ",readonly"
+		}
+		args = append(args, "--mount", mount)
+	}
+	// The value is joined to the option, so it cannot become another one.
+	for _, o := range []struct{ option, value string }{{"--user", c.User}, {"--workdir", c.WorkDir}} {
+		if o.value != "" {
+			args = append(args, o.option+"="+o.value)
+		}
+	}
+	for _, t := range c.Tmpfs {
+		args = append(args, "--tmpfs="+t)
+	}
+	if c.Init {
+		args = append(args, "--init")
+	}
+	if c.ReadOnly {
+		args = append(args, "--read-only")
+	}
+	command := c.Command
+	if c.Entrypoint != nil {
+		// docker takes one word here; the rest goes in front of the command.
+		// An empty word removes the image's entrypoint.
+		first := ""
+		if len(c.Entrypoint) > 0 {
+			first, command = c.Entrypoint[0], append(append([]string{}, c.Entrypoint[1:]...), command...)
+		}
+		args = append(args, "--entrypoint="+first)
 	}
 	if len(c.Env) > 0 {
 		// In a file, because arguments are visible to every user.
@@ -161,7 +217,7 @@ func (p *Project) Create(ctx context.Context, c Container) (string, error) {
 		defer func() { _ = os.Remove(file) }()
 		args = append(args, "--env-file", file)
 	}
-	if _, err := p.engine.run(ctx, append(append(args, c.Image), c.Command...)...); err != nil {
+	if _, err := p.engine.run(ctx, append(append(args, c.Image), command...)...); err != nil {
 		return "", err
 	}
 	return full, p.checkSealed(ctx, full)
@@ -215,8 +271,8 @@ func (p *Project) checkSealed(ctx context.Context, name string) error {
 
 // Start starts a container made by Create.
 func (p *Project) Start(ctx context.Context, name string) error {
-	if !strings.HasPrefix(name, p.ID+"-") {
-		return errors.New("that container is not part of this drill")
+	if err := p.owns(name); err != nil {
+		return err
 	}
 	_, err := p.engine.run(ctx, "start", name)
 	return err
@@ -271,6 +327,7 @@ var kinds = []kind{
 	{"container", ".Config.Labels", []string{"ps", "--all", "--quiet", "--no-trunc"}, []string{"rm", "--force", "--volumes"}},
 	{"network", ".Labels", []string{"network", "ls", "--quiet", "--no-trunc"}, []string{"network", "rm"}},
 	{"volume", ".Labels", []string{"volume", "ls", "--quiet"}, []string{"volume", "rm"}},
+	{"image", ".Config.Labels", []string{"image", "ls", "--quiet", "--no-trunc"}, []string{"image", "rm", "--force"}},
 }
 
 func (e *Engine) list(ctx context.Context, k kind, label string) ([]string, error) {

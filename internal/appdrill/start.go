@@ -1,0 +1,327 @@
+// Package appdrill starts a restored app in Docker and waits until it works.
+package appdrill
+
+import (
+	"archive/tar"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"strings"
+	"time"
+
+	"github.com/sithija-jayasinghe/recoverproof/internal/compose"
+	"github.com/sithija-jayasinghe/recoverproof/internal/docker"
+)
+
+// Database is the restored copy that the drill has already checked.
+type Database struct {
+	Path string
+	// SHA256 is what the file hashed to when it was restored.
+	SHA256 string
+}
+
+// Running is an app that has started and is ready.
+type Running struct {
+	// ReadyAfter is the time from starting the first service until every one
+	// was ready.
+	ReadyAfter time.Duration
+	// Images maps each service to the ID of the image it ran.
+	Images map[string]string
+	// Containers maps each service to its container.
+	Containers map[string]string
+}
+
+const (
+	// pollEvery is the pause between two looks at a service.
+	pollEvery = 500 * time.Millisecond
+	// healthTimeout is for a health check that sets no timeout: Docker's
+	// own default.
+	healthTimeout = 30 * time.Second
+)
+
+// Start gives the app its own copy of the database, starts its services and
+// waits until all of them are ready, for at most within. The project must
+// have its network. The caller removes the project, whatever happens here.
+func Start(ctx context.Context, e *docker.Engine, p *docker.Project, app *compose.App, db Database, within time.Duration) (*Running, error) {
+	run := &Running{Images: map[string]string{}, Containers: map[string]string{}}
+
+	// Everything that can be refused is, before anything runs.
+	health := map[string][]string{}
+	var errs []error
+	for _, s := range app.Services {
+		image, err := e.FindImage(ctx, s.Image)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("service %s: %w", s.Name, err))
+			continue
+		}
+		run.Images[s.Name] = image.ID
+		health[s.Name] = healthTest(s.Health, image.Health)
+	}
+	for _, s := range app.Services {
+		for _, d := range s.DependsOn {
+			if d.Condition == "service_healthy" && run.Images[d.Service] != "" && health[d.Service] == nil {
+				errs = append(errs, fmt.Errorf("service %s waits for %s to be healthy, but %s has no health check", s.Name, d.Service, d.Service))
+			}
+		}
+	}
+	if err := errors.Join(errs...); err != nil {
+		return nil, err
+	}
+
+	volumes, err := fillVolumes(ctx, p, app, db)
+	if err != nil {
+		return nil, err
+	}
+	for _, s := range app.Services {
+		c := docker.Container{
+			// The image by ID, so that it is the one that was looked up.
+			Name: s.Name, Aliases: s.Aliases, Image: run.Images[s.Name],
+			Entrypoint: s.Entrypoint, Command: s.Command, Env: s.Env,
+			User: s.User, WorkDir: s.WorkDir, Init: s.Init, ReadOnly: s.ReadOnly, Tmpfs: s.Tmpfs,
+		}
+		for _, m := range s.Mounts {
+			c.Mounts = append(c.Mounts, docker.Mount{Volume: volumes[m.Volume], Target: m.Target, ReadOnly: m.ReadOnly})
+		}
+		name, err := p.Create(ctx, c)
+		if err != nil {
+			return nil, fmt.Errorf("service %s: %w", s.Name, err)
+		}
+		run.Containers[s.Name] = name
+	}
+
+	began := time.Now()
+	limited, cancel := context.WithTimeout(ctx, within)
+	defer cancel()
+	w := &waiter{p: p, containers: run.Containers, health: health, services: map[string]compose.Service{}, finishes: map[string]bool{}, healthy: map[string]bool{}}
+	for _, s := range app.Services {
+		w.services[s.Name] = s
+		for _, d := range s.DependsOn {
+			if d.Condition == "service_completed_successfully" {
+				w.finishes[d.Service] = true
+			}
+		}
+	}
+	err = w.startAll(limited, app.Services)
+	if limited.Err() != nil && ctx.Err() == nil {
+		return nil, fmt.Errorf("the app was not ready within %s: %s", within, w.waitingFor)
+	}
+	if err != nil {
+		return nil, err
+	}
+	run.ReadyAfter = time.Since(began)
+	return run, nil
+}
+
+// healthTest is the check to run: the one in the Compose file, or else the
+// image's own. It is nil when there is none.
+func healthTest(h *compose.Health, image []string) []string {
+	test := image
+	if h != nil {
+		if h.Disabled {
+			return nil
+		}
+		if len(h.Test) > 0 {
+			test = h.Test
+		}
+	}
+	switch {
+	case len(test) == 2 && test[0] == "CMD-SHELL":
+		return []string{"/bin/sh", "-c", test[1]}
+	case len(test) > 1 && test[0] == "CMD":
+		return test[1:]
+	}
+	return nil
+}
+
+type waiter struct {
+	p          *docker.Project
+	services   map[string]compose.Service
+	containers map[string]string
+	health     map[string][]string
+	// finishes marks services that are meant to do their work and stop.
+	finishes map[string]bool
+	healthy  map[string]bool
+	// waitingFor says what is not ready yet.
+	waitingFor string
+}
+
+func (w *waiter) startAll(ctx context.Context, services []compose.Service) error {
+	for _, s := range services {
+		for _, d := range s.DependsOn {
+			switch d.Condition {
+			case "service_healthy", "service_completed_successfully":
+				if err := w.ready(ctx, d.Service); err != nil {
+					return err
+				}
+			}
+		}
+		w.waitingFor = "service " + s.Name + " was starting"
+		if err := w.p.Start(ctx, w.containers[s.Name]); err != nil {
+			return fmt.Errorf("service %s: %w", s.Name, err)
+		}
+	}
+	for _, s := range services {
+		if err := w.ready(ctx, s.Name); err != nil {
+			return err
+		}
+	}
+	// A service may have stopped while the drill was waiting for another.
+	for _, s := range services {
+		if _, err := w.look(ctx, s.Name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ready waits until a service is healthy, or has finished if that is its
+// job, or is running if it has no health check.
+func (w *waiter) ready(ctx context.Context, name string) error {
+	for {
+		ok, err := w.look(ctx, name)
+		if ok || err != nil {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(pollEvery):
+		}
+	}
+}
+
+// look checks a service once. An error means that it will not get ready.
+func (w *waiter) look(ctx context.Context, name string) (bool, error) {
+	state, err := w.p.State(ctx, w.containers[name])
+	if err != nil {
+		return false, fmt.Errorf("service %s: %w", name, err)
+	}
+	switch {
+	case state.Running && w.finishes[name]:
+		w.waitingFor = "service " + name + " had not finished"
+		return false, nil
+	case state.Running && w.health[name] == nil, state.Running && w.healthy[name]:
+		return true, nil
+	case state.Running:
+		w.waitingFor = "the health check of service " + name + " had not passed"
+		timeout := healthTimeout
+		if h := w.services[name].Health; h != nil && h.Timeout > 0 {
+			timeout = h.Timeout
+		}
+		ok, err := w.p.Exec(ctx, w.containers[name], timeout, w.health[name])
+		w.healthy[name] = ok
+		return ok, err
+	case state.OOMKilled:
+		return false, fmt.Errorf("service %s ran out of memory", name)
+	case w.finishes[name] && state.ExitCode == 0:
+		return true, nil
+	default:
+		return false, fmt.Errorf("service %s stopped (exit code %d)", name, state.ExitCode)
+	}
+}
+
+// fillVolumes makes the app's volumes and puts the database in its own. It
+// returns the volumes' full names.
+//
+// The database and its folder are open to every user in the container. An
+// app can run as any user, often one that is only known inside its image,
+// and the volume exists only in the drill.
+func fillVolumes(ctx context.Context, p *docker.Project, app *compose.App, db Database) (map[string]string, error) {
+	volumes := map[string]string{}
+	for _, name := range append([]string{app.DatabaseVolume}, app.EmptyVolumes...) {
+		full, err := p.CreateVolume(ctx, name)
+		if err != nil {
+			return nil, err
+		}
+		volumes[name] = full
+	}
+	// Files get into a volume through a container. This one never runs, so
+	// its image can be empty.
+	image, err := p.ImportImage(ctx, "loader", emptyImage())
+	if err != nil {
+		return nil, err
+	}
+	loader, err := p.Create(ctx, docker.Container{
+		Name: "recoverproof-loader", Image: image, Command: []string{"/never-run"}, Locked: true,
+		Mounts: []docker.Mount{{Volume: volumes[app.DatabaseVolume], Target: "/volume"}},
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := copyDatabase(ctx, p, loader, app.DatabasePath, db); err != nil {
+		return nil, err
+	}
+	return volumes, nil
+}
+
+func emptyImage() io.Reader {
+	var b bytes.Buffer
+	w := tar.NewWriter(&b)
+	_ = w.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: "volume/", Mode: 0o755})
+	_ = w.Close()
+	return &b
+}
+
+// copyDatabase streams the database into the loader's volume, and fails if
+// it is no longer the file that the drill checked.
+func copyDatabase(ctx context.Context, p *docker.Project, loader, target string, db Database) error {
+	f, err := os.Open(db.Path)
+	if err != nil {
+		return fmt.Errorf("cannot read the restored database: %w", err)
+	}
+	defer func() { _ = f.Close() }()
+	fi, err := f.Stat()
+	if err != nil {
+		return fmt.Errorf("cannot read the restored database: %w", err)
+	}
+	r, w := io.Pipe()
+	hash := sha256.New()
+	written := make(chan error, 1)
+	go func() {
+		err := writeArchive(w, target, fi.Size(), io.TeeReader(f, hash))
+		_ = w.CloseWithError(err)
+		written <- err
+	}()
+	err = p.CopyInto(ctx, loader, "/volume", r)
+	_ = r.CloseWithError(errors.New("docker stopped reading"))
+	if werr := <-written; err == nil && werr != nil {
+		err = werr
+	}
+	if err != nil {
+		return fmt.Errorf("cannot copy the database into the drill: %w", err)
+	}
+	if got := hex.EncodeToString(hash.Sum(nil)); got != db.SHA256 {
+		return errors.New("the restored database changed after it was checked")
+	}
+	return nil
+}
+
+func writeArchive(out io.Writer, target string, size int64, data io.Reader) error {
+	w := tar.NewWriter(out)
+	// Each folder down to the file, starting with the volume itself.
+	dirs := []string{"."}
+	if d := path.Dir(target); d != "." {
+		parts := strings.Split(d, "/")
+		for i := range parts {
+			dirs = append(dirs, strings.Join(parts[:i+1], "/"))
+		}
+	}
+	for _, d := range dirs {
+		if err := w.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: d + "/", Mode: 0o777}); err != nil {
+			return err
+		}
+	}
+	if err := w.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: target, Mode: 0o666, Size: size}); err != nil {
+		return err
+	}
+	if _, err := io.Copy(w, data); err != nil {
+		return err
+	}
+	return w.Close()
+}

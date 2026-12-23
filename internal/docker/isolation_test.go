@@ -1,20 +1,13 @@
 package docker
 
 import (
-	"archive/tar"
-	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"net"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"runtime"
-	"strings"
 	"testing"
 	"time"
+
+	"github.com/sithija-jayasinghe/recoverproof/internal/dockertest"
 )
 
 // lockedDown is how a container that needs nothing from the system runs.
@@ -38,8 +31,8 @@ type probeOutput struct {
 // ordinary network, where it must work, because a probe that cannot reach
 // anything anywhere would prove nothing.
 func TestIsolatedNetworkIsClosed(t *testing.T) {
-	requireDocker(t)
-	id := randomID(t)
+	dockertest.Require(t)
+	id := dockertest.ID(t)
 	image := buildProbeImage(t, id)
 
 	open := createNetwork(t, id+"-open")
@@ -52,7 +45,7 @@ func TestIsolatedNetworkIsClosed(t *testing.T) {
 	hostPort := listenOnHost(t)
 	// Another project's container on the same Docker.
 	serve(t, id+"-neighbour", image, other, "neighbour")
-	neighbour := docker(t, "inspect", "-f", "{{(index .NetworkSettings.Networks \""+other+"\").IPAddress}}", id+"-neighbour")
+	neighbour := dockertest.Run(t, "inspect", "-f", "{{(index .NetworkSettings.Networks \""+other+"\").IPAddress}}", id+"-neighbour")
 
 	const (
 		internetTCP = "tcp:1.1.1.1:443"
@@ -72,7 +65,7 @@ func TestIsolatedNetworkIsClosed(t *testing.T) {
 	assertReached(t, "the other project's network", probe(t, image, other, neighbourTarget), []string{neighbourTarget})
 
 	// Why "internal" alone is not enough: the host is still at the gateway.
-	gateway := docker(t, "network", "inspect", "-f", "{{(index .IPAM.Config 0).Gateway}}", internal)
+	gateway := dockertest.Run(t, "network", "inspect", "-f", "{{(index .IPAM.Config 0).Gateway}}", internal)
 	atGateway := "tcp:" + net.JoinHostPort(gateway, hostPort)
 	assertReached(t, "plain internal network", probe(t, image, internal, atGateway), []string{atGateway})
 
@@ -108,7 +101,7 @@ func TestIsolatedNetworkIsClosed(t *testing.T) {
 
 	// The host cannot reach the app either, so a drill has to send its
 	// requests from a container on the same network.
-	ip := docker(t, "inspect", "-f", "{{(index .NetworkSettings.Networks \""+drill+"\").IPAddress}}", web)
+	ip := dockertest.Run(t, "inspect", "-f", "{{(index .NetworkSettings.Networks \""+drill+"\").IPAddress}}", web)
 	if c, err := net.DialTimeout("tcp", net.JoinHostPort(ip, "8000"), 3*time.Second); err == nil {
 		_ = c.Close()
 		t.Errorf("the host reached the app at %s", ip)
@@ -154,86 +147,17 @@ func startServer(t *testing.T, p *Project, image string) string {
 	return name
 }
 
-// requireDocker skips where the test cannot run. CI sets
-// RECOVERPROOF_REQUIRE_DOCKER, which turns the skip into a failure.
-func requireDocker(t *testing.T) {
-	t.Helper()
-	why := ""
-	if runtime.GOOS != "linux" {
-		why = "app drills are for Linux"
-	} else if out, err := exec.Command("docker", "version", "-f", "{{.Server.Version}}").CombinedOutput(); err != nil {
-		why = "docker is not usable: " + strings.TrimSpace(string(out)+" "+err.Error())
-	} else {
-		t.Logf("Docker Engine %s", bytes.TrimSpace(out))
-		return
-	}
-	if os.Getenv("RECOVERPROOF_REQUIRE_DOCKER") != "" {
-		t.Fatal(why)
-	}
-	t.Skip(why)
-}
-
-func docker(t *testing.T, args ...string) string {
-	t.Helper()
-	var stderr bytes.Buffer
-	cmd := exec.Command("docker", args...)
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("docker %s: %v: %s", strings.Join(args, " "), err, stderr.String())
-	}
-	return strings.TrimSpace(string(out))
-}
-
-func randomID(t *testing.T) string {
-	t.Helper()
-	b := make([]byte, 4)
-	if _, err := rand.Read(b); err != nil {
-		t.Fatal(err)
-	}
-	return "recoverproof-test-" + hex.EncodeToString(b)
-}
-
-// buildProbeImage imports an image that holds the probe and nothing else,
-// so the test pulls nothing from a registry.
+// buildProbeImage makes an image with only the probe. It asks for an unnamed
+// volume, as many app images do.
 func buildProbeImage(t *testing.T, id string) string {
 	t.Helper()
-	bin := filepath.Join(t.TempDir(), "probe")
-	build := exec.Command("go", "build", "-trimpath", "-o", bin, "./testdata/probe")
-	build.Env = append(os.Environ(), "CGO_ENABLED=0")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build probe: %v: %s", err, out)
-	}
-	data, err := os.ReadFile(bin)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var archive bytes.Buffer
-	w := tar.NewWriter(&archive)
-	if err := w.WriteHeader(&tar.Header{Name: "probe", Mode: 0o755, Size: int64(len(data))}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := w.Write(data); err != nil {
-		t.Fatal(err)
-	}
-	if err := w.Close(); err != nil {
-		t.Fatal(err)
-	}
-	image := id + ":probe"
-	// The image asks for an unnamed volume, as many app images do.
-	cmd := exec.Command("docker", "import", "--change", "VOLUME /scratch", "-", image)
-	cmd.Stdin = &archive
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("docker import: %v: %s", err, out)
-	}
-	t.Cleanup(func() { docker(t, "image", "rm", "-f", image) })
-	return image
+	return dockertest.Image(t, id, "probe", "./testdata/probe", "VOLUME /scratch")
 }
 
 func createNetwork(t *testing.T, name string, flags ...string) string {
 	t.Helper()
-	docker(t, append(append([]string{"network", "create", "--driver", "bridge"}, flags...), name)...)
-	t.Cleanup(func() { docker(t, "network", "rm", name) })
+	dockertest.Run(t, append(append([]string{"network", "create", "--driver", "bridge"}, flags...), name)...)
+	t.Cleanup(func() { dockertest.Run(t, "network", "rm", name) })
 	return name
 }
 
@@ -241,8 +165,8 @@ func createNetwork(t *testing.T, name string, flags ...string) string {
 func serve(t *testing.T, name, image, network, alias string) string {
 	t.Helper()
 	args := append([]string{"run", "-d", "--name", name, "--network", network, "--network-alias", alias}, lockedDown...)
-	docker(t, append(args, image, "/probe", "serve", ":8000")...)
-	t.Cleanup(func() { docker(t, "rm", "-f", "-v", name) })
+	dockertest.Run(t, append(args, image, "/probe", "serve", ":8000")...)
+	t.Cleanup(func() { dockertest.Run(t, "rm", "-f", "-v", name) })
 	return name
 }
 
@@ -250,7 +174,7 @@ func serve(t *testing.T, name, image, network, alias string) string {
 func probe(t *testing.T, image, network string, targets ...string) probeOutput {
 	t.Helper()
 	args := append([]string{"run", "--rm", "--network", network}, lockedDown...)
-	raw := docker(t, append(append(args, image, "/probe", "reach"), targets...)...)
+	raw := dockertest.Run(t, append(append(args, image, "/probe", "reach"), targets...)...)
 	var out probeOutput
 	if err := json.Unmarshal([]byte(raw), &out); err != nil {
 		t.Fatalf("probe output %q: %v", raw, err)
@@ -321,7 +245,7 @@ func hostAddresses(t *testing.T) []string {
 // subnet returns the network's IPv4 range.
 func subnet(t *testing.T, network string) *net.IPNet {
 	t.Helper()
-	_, n, err := net.ParseCIDR(docker(t, "network", "inspect", "-f", "{{(index .IPAM.Config 0).Subnet}}", network))
+	_, n, err := net.ParseCIDR(dockertest.Run(t, "network", "inspect", "-f", "{{(index .IPAM.Config 0).Subnet}}", network))
 	if err != nil {
 		t.Fatal(err)
 	}
