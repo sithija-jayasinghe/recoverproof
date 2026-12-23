@@ -293,7 +293,7 @@ func TestDataCheckFailures(t *testing.T) {
 			modify: func(c *config.Config) {
 				c.Checks.SQL = []config.Assertion{{Name: "w", Query: "DELETE FROM leads RETURNING 1", Expect: config.Scalar{Set: true, IsInt: true, Int: 1}}}
 			},
-			failed: "data.sql.w", detail: "readonly",
+			failed: "data.sql.w", detail: "not authorized",
 		},
 	}
 	for _, tt := range tests {
