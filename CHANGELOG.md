@@ -7,6 +7,10 @@ change the config or report format.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-23
+
+App drills: start your app on the restored data and check that it works.
+
 ### Added
 
 - App drills: with `app` in the config, a drill starts your app on the
@@ -135,7 +139,8 @@ First release: recovery drills for SQLite backups.
   (http only for localhost), refuses redirects and pins downloads to the
   object's ETag.
 
-[Unreleased]: https://github.com/sithija-jayasinghe/recoverproof/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/sithija-jayasinghe/recoverproof/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/sithija-jayasinghe/recoverproof/compare/v0.2.2...v0.3.0
 [0.2.2]: https://github.com/sithija-jayasinghe/recoverproof/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/sithija-jayasinghe/recoverproof/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/sithija-jayasinghe/recoverproof/compare/v0.1.0...v0.2.0
