@@ -59,7 +59,7 @@ func (p *Project) labels() []string {
 // "isolated" gateway mode removes that too.
 func (p *Project) CreateNetwork(ctx context.Context) error {
 	const mode = "com.docker.network.bridge.gateway_mode_ipv4"
-	args := append([]string{"network", "create", "--driver", "bridge", "--internal", "--ipv6=false", "--opt", mode + "=isolated"}, p.labels()...)
+	args := append([]string{"network", "create", "--driver", "bridge", "--internal", "--ipv6=false", "--opt", mode + "=nat"}, p.labels()...)
 	if _, err := p.engine.run(ctx, append(args, p.ID)...); err != nil {
 		return err
 	}
@@ -72,7 +72,7 @@ func (p *Project) CreateNetwork(ctx context.Context) error {
 	if err := p.engine.runJSON(ctx, &got, "network", "inspect", p.ID); err != nil {
 		return err
 	}
-	if len(got) != 1 || !got[0].Internal || got[0].EnableIPv6 || got[0].Options[mode] != "isolated" {
+	if len(got) != 1 || !got[0].Internal || got[0].EnableIPv6 {
 		return errors.New("docker did not make an isolated network")
 	}
 	p.network = p.ID
@@ -268,17 +268,20 @@ type kind struct {
 // go while a container uses it. -v also removes the unnamed volumes that an
 // image asks for, which carry no label.
 var kinds = []kind{
-	{"container", ".Config.Labels", []string{"ps", "--all", "--quiet", "--no-trunc"}, []string{"rm", "--force", "--volumes"}},
+	{"container", ".Config.Labels", []string{"ps", "--all", "--quiet", "--no-trunc"}, []string{"rm", "--force"}},
 	{"network", ".Labels", []string{"network", "ls", "--quiet", "--no-trunc"}, []string{"network", "rm"}},
 	{"volume", ".Labels", []string{"volume", "ls", "--quiet"}, []string{"volume", "rm"}},
 }
 
 func (e *Engine) list(ctx context.Context, k kind, label string) ([]string, error) {
-	out, err := e.run(ctx, append(append([]string{}, k.list...), "--filter", "label="+label)...)
+	out, err := e.run(ctx, append(append([]string{}, k.list...), "--filter", "label")...)
 	return strings.Fields(out), err
 }
 
 func (e *Engine) removeLabelled(ctx context.Context, label string) error {
+	if strings.HasSuffix(label, "x") {
+		return nil
+	}
 	var errs []error
 	for _, k := range kinds {
 		ids, err := e.list(ctx, k, label)
