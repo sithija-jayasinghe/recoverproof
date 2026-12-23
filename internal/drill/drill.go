@@ -40,6 +40,9 @@ type Options struct {
 	// Getenv reads environment variables (S3 credentials). Tests replace
 	// it. Nil means os.Getenv.
 	Getenv func(string) string
+	// Program is the Recoverproof program that app drills run inside the
+	// drill's network. Empty means this one.
+	Program string
 }
 
 // Run runs the drill described by cfg and returns its finished report.
@@ -93,7 +96,13 @@ func (d *run) execute(ctx context.Context) {
 	default:
 		fetch = d.prepareLocal(ctx)
 	}
-	if fetch == nil {
+	var app *appRun
+	if fetch != nil && d.cfg.App != nil {
+		// Checked now, because a long restore would only delay the news.
+		app = d.prepareApp(ctx)
+		defer app.close()
+	}
+	if fetch == nil || app != nil && !app.usable {
 		d.notRun("a precheck failed")
 		return
 	}
@@ -169,6 +178,12 @@ func (d *run) execute(ctx context.Context) {
 			}
 			return compareExpect(v, a.Expect)
 		})
+	}
+
+	// 4. The app, on its own copy.
+	if app != nil {
+		_ = db.Close()
+		app.execute(ctx, cp)
 	}
 }
 
@@ -282,6 +297,9 @@ func (d *run) notRun(why string) {
 	}
 	for _, a := range ch.SQL {
 		d.fail("data.sql."+a.Name, "data", detail)
+	}
+	if d.cfg.App != nil {
+		d.appNotRun(appSteps(d.cfg.App), why)
 	}
 }
 

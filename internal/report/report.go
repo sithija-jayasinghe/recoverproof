@@ -85,6 +85,16 @@ const (
 	NotifySkipped = "skipped"
 )
 
+// App is what ran in an app drill.
+type App struct {
+	// Docker is the engine's version and address.
+	Docker string `json:"docker"`
+	// ReadySeconds is how long the app took to start, or null if it did not.
+	ReadySeconds *float64 `json:"ready_seconds"`
+	// Images maps each service to the ID of the image that ran.
+	Images map[string]string `json:"images"`
+}
+
 // Report is the evidence record for one drill run.
 type Report struct {
 	Tool       string   `json:"tool"`
@@ -97,7 +107,10 @@ type Report struct {
 	Status     Status   `json:"status"`
 	Source     Source   `json:"source"`
 	Recovery   Recovery `json:"recovery"`
-	Checks     []Check  `json:"checks"`
+	// App is about the app that was started, or null when the config has no
+	// app.
+	App    *App    `json:"app"`
+	Checks []Check `json:"checks"`
 	// Errors lists every failed check as "name: detail", so a failure can be
 	// read without scanning all checks.
 	Errors []string `json:"errors"`

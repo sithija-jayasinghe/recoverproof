@@ -73,31 +73,12 @@ const (
 // waits until all of them are ready, for at most within. The project must
 // have its network. The caller removes the project, whatever happens here.
 func Start(ctx context.Context, e *docker.Engine, p *docker.Project, app *compose.App, db Database, within time.Duration) (*Running, error) {
-	run := &Running{Images: map[string]string{}, Containers: map[string]string{}}
-
-	// Everything that can be refused is, before anything runs.
-	health := map[string][]string{}
-	var errs []error
-	for _, s := range app.Services {
-		image, err := e.FindImage(ctx, s.Image)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("service %s: %w", s.Name, err))
-			continue
-		}
-		run.Images[s.Name] = image.ID
-		health[s.Name] = healthTest(s.Health, image.Health)
-	}
-	for _, s := range app.Services {
-		for _, d := range s.DependsOn {
-			if d.Condition == "service_healthy" && run.Images[d.Service] != "" && health[d.Service] == nil {
-				errs = append(errs, fmt.Errorf("service %s waits for %s to be healthy, but %s has no health check", s.Name, d.Service, d.Service))
-			}
-		}
-	}
-	if err := errors.Join(errs...); err != nil {
+	run := &Running{Containers: map[string]string{}}
+	var health map[string][]string
+	var err error
+	if run.Images, health, err = images(ctx, e, app); err != nil {
 		return nil, err
 	}
-
 	volumes, err := fillVolumes(ctx, p, app, db)
 	if err != nil {
 		return nil, err
@@ -141,6 +122,39 @@ func Start(ctx context.Context, e *docker.Engine, p *docker.Project, app *compos
 	run.ReadyAfter = time.Since(began)
 	run.finishes = w.finishes
 	return run, nil
+}
+
+// CheckImages fails if the app cannot be started from what is on this
+// machine. Start does the same; this is for finding out early.
+func CheckImages(ctx context.Context, e *docker.Engine, app *compose.App) error {
+	_, _, err := images(ctx, e, app)
+	return err
+}
+
+// images looks up each service's image and health check.
+func images(ctx context.Context, e *docker.Engine, app *compose.App) (ids map[string]string, health map[string][]string, err error) {
+	ids, health = map[string]string{}, map[string][]string{}
+	var errs []error
+	for _, s := range app.Services {
+		image, err := e.FindImage(ctx, s.Image)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("service %s: %w", s.Name, err))
+			continue
+		}
+		ids[s.Name] = image.ID
+		health[s.Name] = healthTest(s.Health, image.Health)
+	}
+	for _, s := range app.Services {
+		for _, d := range s.DependsOn {
+			if d.Condition == "service_healthy" && ids[d.Service] != "" && health[d.Service] == nil {
+				errs = append(errs, fmt.Errorf("service %s waits for %s to be healthy, but %s has no health check", s.Name, d.Service, d.Service))
+			}
+		}
+	}
+	if err := errors.Join(errs...); err != nil {
+		return nil, nil, err
+	}
+	return ids, health, nil
 }
 
 // healthTest is the check to run: the one in the Compose file, or else the

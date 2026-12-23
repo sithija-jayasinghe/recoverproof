@@ -80,7 +80,16 @@ func TestParseRejects(t *testing.T) {
 	}{
 		{"unknown key", base + "checks: {integrity: true}\nextra: 1\n", "field extra not found"},
 		{"unknown nested key", base + "checks: {integrty: true}\n", "field integrty not found"},
-		{"app not built yet", base + "app: {services: [web]}\n", `"app" is not supported yet`},
+		{"app with nothing set", base + "app: {}\n", "app.compose_file: required"},
+		{"app without services", base + "app: {compose_file: c.yml}\n", "app.services"},
+		{"app without a database", base + "app: {compose_file: c.yml, services: [web]}\n", "app.database"},
+		{"app without pages", base + "app: {compose_file: c.yml, services: [web], database: /d/a.db}\n", "app.pages: list at least one"},
+		{"page without a name", base + "app: {pages: [{service: web, port: 80, path: /}]}\n", "app.pages[0]: needs a name"},
+		{"page name twice", base + "app: {services: [web], pages: [{name: a, service: web, port: 80, path: /}, {name: a, service: web, port: 80, path: /}]}\n", "app.pages[1]: the name is used twice"},
+		{"page of another service", base + "app: {services: [web], pages: [{name: a, service: db, port: 80, path: /}]}\n", "service must be one of app.services"},
+		{"page without a port", base + "app: {services: [web], pages: [{name: a, service: web, path: /}]}\n", "port must be"},
+		{"page path", base + "app: {services: [web], pages: [{name: a, service: web, port: 80, path: health}]}\n", "path must start with /"},
+		{"app typo", base + "app: {servcies: [web]}\n", "field servcies not found"},
 		{"notify without targets", base + "checks: {integrity: true}\nnotify: {on: always}\n", "set slack_webhook_env or webhook_url_env"},
 		{"notify bad on", base + "checks: {integrity: true}\nnotify: {on: sometimes, slack_webhook_env: X}\n", "must be failure or always"},
 		{"notify url instead of env name", base + "checks: {integrity: true}\nnotify: {slack_webhook_env: 'https://hooks.slack.com/services/T/B/x'}\n", "not the URL itself"},
@@ -152,6 +161,39 @@ func TestExamplesLoad(t *testing.T) {
 		if _, err := Load(f); err != nil {
 			t.Errorf("%s: %v", f, err)
 		}
+	}
+}
+
+func TestLoadApp(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "drill.yml")
+	if err := os.WriteFile(p, []byte(`drill: d
+source: {type: sqlite, path: x.db}
+app:
+  compose_file: docker-compose.yml
+  services: [web]
+  env_file: drill.env
+  database: /app/data/app.db
+  start_empty: ["web:/cache"]
+  pages:
+    - {name: health, service: web, port: 8000, path: /health}
+    - {name: login, service: web, port: 8000, path: /, status: 302, headers: {Host: app.example}}
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := c.App
+	if a.ComposeFile != filepath.Join(dir, "docker-compose.yml") || a.EnvFile != filepath.Join(dir, "drill.env") {
+		t.Errorf("paths must be next to the config: %+v", a)
+	}
+	if time.Duration(a.ReadyWithin) != defaultReady || a.Pages[0].Status != 200 || a.Pages[1].Status != 302 {
+		t.Errorf("unexpected defaults: %+v", a)
+	}
+	if got := a.Pages[1].Smoke(); got.Headers["Host"] != "app.example" || got.Port != 8000 {
+		t.Errorf("unexpected page: %+v", got)
 	}
 }
 
