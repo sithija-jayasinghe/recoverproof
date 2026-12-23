@@ -52,8 +52,9 @@ jobs:
 
       - name: Test
         env:
-          # Fail instead of skipping if Litestream is missing.
+          # Fail instead of skipping if Litestream or Docker is missing.
           RECOVERPROOF_REQUIRE_LITESTREAM: "1"
+          RECOVERPROOF_REQUIRE_DOCKER: "1"
         run: go test -race ./...
 
       - name: Build

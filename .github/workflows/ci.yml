@@ -29,9 +29,14 @@ jobs:
           echo "RECOVERPROOF_TEST_LITESTREAM=$bin" >> "$GITHUB_ENV"
       - name: Test
         env:
-          # Fail instead of skipping if Litestream is missing.
+          # Fail instead of skipping if Litestream or Docker is missing.
           RECOVERPROOF_REQUIRE_LITESTREAM: "1"
+          RECOVERPROOF_REQUIRE_DOCKER: "1"
         run: go test -race ./...
+      - name: Show what an isolated container can reach
+        env:
+          RECOVERPROOF_REQUIRE_DOCKER: "1"
+        run: go test -count=1 -v -run TestIsolatedNetworkIsClosed ./internal/docker
       - name: Build
         run: CGO_ENABLED=0 go build -trimpath ./cmd/recoverproof
       - name: Cross-build every release target
