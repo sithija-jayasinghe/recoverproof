@@ -3,6 +3,7 @@ package docker
 import (
 	"archive/tar"
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -44,8 +45,8 @@ func TestIsolatedNetworkIsClosed(t *testing.T) {
 	open := createNetwork(t, id+"-open")
 	other := createNetwork(t, id+"-other")
 	internal := createNetwork(t, id+"-internal", "--internal")
-	drill := createNetwork(t, id+"-drill", "--internal",
-		"-o", "com.docker.network.bridge.gateway_mode_ipv4=isolated")
+	project := newProject(t, time.Now().Add(time.Hour))
+	drill := project.ID
 
 	// A service on the host that listens on every address, like many do.
 	hostPort := listenOnHost(t)
@@ -76,7 +77,7 @@ func TestIsolatedNetworkIsClosed(t *testing.T) {
 	assertReached(t, "plain internal network", probe(t, image, internal, atGateway), []string{atGateway})
 
 	// The drill network.
-	web := serve(t, id+"-web", image, drill, "web")
+	web := startServer(t, project, image)
 	escapes := append([]string{internetTCP, internetDNS, outsideName, metadata, neighbourTarget}, host...)
 	const smoke = "http://web:8000/health"
 	out := probe(t, image, drill, append(escapes, smoke)...)
@@ -114,6 +115,43 @@ func TestIsolatedNetworkIsClosed(t *testing.T) {
 	} else {
 		t.Logf("host to app: %v", err)
 	}
+}
+
+// newProject makes a drill project with its network, on the real engine.
+func newProject(t *testing.T, deadline time.Time) *Project {
+	t.Helper()
+	ctx := context.Background()
+	e, err := Find(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := e.NewProject(t.TempDir(), deadline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := p.Remove(ctx); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := p.CreateNetwork(ctx); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// startServer runs the probe's web server in the drill, as "web".
+func startServer(t *testing.T, p *Project, image string) string {
+	t.Helper()
+	ctx := context.Background()
+	name, err := p.Create(ctx, Container{Name: "web", Image: image, Command: []string{"/probe", "serve", ":8000"}, Locked: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Start(ctx, name); err != nil {
+		t.Fatal(err)
+	}
+	return name
 }
 
 // requireDocker skips where the test cannot run. CI sets
@@ -182,7 +220,8 @@ func buildProbeImage(t *testing.T, id string) string {
 		t.Fatal(err)
 	}
 	image := id + ":probe"
-	cmd := exec.Command("docker", "import", "-", image)
+	// The image asks for an unnamed volume, as many app images do.
+	cmd := exec.Command("docker", "import", "--change", "VOLUME /scratch", "-", image)
 	cmd.Stdin = &archive
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("docker import: %v: %s", err, out)
