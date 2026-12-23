@@ -9,6 +9,20 @@ change the config or report format.
 
 ### Fixed
 
+- A config with more than one YAML document (a `---` line) is refused.
+  Everything after that line used to be ignored, so its checks did not run
+  and the drill could pass without them.
+- Drills work on Windows. Every one failed at `restore.open` before,
+  because the path of the restored copy was not a valid file address.
+- An alert is now sent when a drill is stopped by Ctrl-C or a shutdown,
+  when its report cannot be written, and when the config is invalid but its
+  `notify` block is usable.
+- Custom SQL can no longer switch off the read-only guard and change the
+  restored copy between checks. The backup itself was never at risk.
+- FTS5 and R-Tree tables can be read, and `integrity` checks their indexes.
+  Reading them failed before, and `integrity` passed over them.
+- A sandbox left by a killed drill is removed by a later drill, and a
+  sandbox that cannot be removed fails the drill.
 - A duration so long it overflowed (such as `65535d2562047h`) is now
   refused as too long, instead of being rejected as negative.
 - A backtick in a check's detail no longer breaks the Slack message.
@@ -17,6 +31,7 @@ change the config or report format.
 
 - Releases attach their signed build provenance as
   `recoverproof_<version>_provenance.sigstore.json`.
+- CI runs the tests on macOS and Windows too.
 - Fuzz tests for the config, timestamps and Slack message (`make fuzz`).
 - The security policy gives the reporting link and disclosure timelines.
 

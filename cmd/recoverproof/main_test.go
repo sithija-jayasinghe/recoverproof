@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -53,8 +52,7 @@ func TestVersionOutput(t *testing.T) {
 func setup(t *testing.T, checks string) (dir, cfgPath string) {
 	t.Helper()
 	dir = t.TempDir()
-	u := url.URL{Scheme: "file", Path: filepath.Join(dir, "app.db")}
-	db, err := sql.Open("sqlite3", u.String())
+	db, err := sql.Open("sqlite3", filepath.Join(dir, "app.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

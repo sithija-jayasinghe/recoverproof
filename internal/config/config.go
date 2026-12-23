@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"net/url"
 	"os"
@@ -207,6 +208,32 @@ func Load(path string) (*Config, error) {
 	return cfg, nil
 }
 
+// AlertTarget reads just enough of a config that Load refused to report the
+// failure: the drill's name and its notify block. Notify is nil when the file
+// cannot be read or has no usable notify block. The name is "unknown" when
+// the file has no valid one.
+func AlertTarget(path string) (drill string, n *Notify) {
+	drill = "unknown"
+	data, err := os.ReadFile(path) // #nosec G304 -- the path is the user's own config file.
+	if err != nil {
+		return drill, nil
+	}
+	var c struct {
+		Drill  yaml.Node `yaml:"drill"`
+		Notify yaml.Node `yaml:"notify"`
+	}
+	if err := yaml.Unmarshal(data, &c); err != nil {
+		return drill, nil
+	}
+	if drillName.MatchString(c.Drill.Value) {
+		drill = c.Drill.Value
+	}
+	if c.Notify.Decode(&n) != nil || n == nil || len(n.validate()) > 0 {
+		return drill, nil
+	}
+	return drill, n
+}
+
 // Parse decodes and validates config data. Relative paths are left as they are.
 func Parse(data []byte) (*Config, error) {
 	var top map[string]yaml.Node
@@ -224,6 +251,11 @@ func Parse(data []byte) (*Config, error) {
 	var cfg Config
 	if err := dec.Decode(&cfg); err != nil {
 		return nil, fmt.Errorf("config: %w", err)
+	}
+	// The decoder reads one YAML document. Anything after a "---" line would
+	// be dropped without a word, and with it the checks it holds.
+	if err := dec.Decode(new(yaml.Node)); !errors.Is(err, io.EOF) {
+		return nil, errors.New(`config: only one YAML document is allowed; remove the "---" line and what follows it, or merge the two`)
 	}
 	if err := cfg.validate(); err != nil {
 		return nil, err
@@ -327,25 +359,8 @@ func (c *Config) validate() error {
 	if c.Timeout < 0 {
 		add("timeout: must not be negative")
 	}
-	if n := c.Notify; n != nil {
-		switch n.On {
-		case "", NotifyOnFailure, NotifyOnAlways:
-		default:
-			add("notify.on: must be failure or always")
-		}
-		if n.SlackWebhookEnv == "" && n.WebhookURLEnv == "" {
-			add("notify: set slack_webhook_env or webhook_url_env (or remove notify)")
-		}
-		for key, v := range map[string]string{"slack_webhook_env": n.SlackWebhookEnv, "webhook_url_env": n.WebhookURLEnv} {
-			if v == "" {
-				continue
-			}
-			if strings.Contains(v, "://") {
-				add("notify.%s: give the name of an environment variable that holds the URL, not the URL itself (webhook URLs are secrets)", key)
-			} else if !envName.MatchString(v) {
-				add("notify.%s: must be an environment variable name such as RECOVERPROOF_SLACK_WEBHOOK", key)
-			}
-		}
+	if c.Notify != nil {
+		errs = append(errs, c.Notify.validate()...)
 	}
 	return errors.Join(errs...)
 }
@@ -357,6 +372,30 @@ func (c *Config) resolvePaths(base string) {
 	if !filepath.IsAbs(c.Report.Path) {
 		c.Report.Path = filepath.Join(base, c.Report.Path)
 	}
+}
+
+func (n *Notify) validate() []error {
+	var errs []error
+	add := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
+	switch n.On {
+	case "", NotifyOnFailure, NotifyOnAlways:
+	default:
+		add("notify.on: must be failure or always")
+	}
+	if n.SlackWebhookEnv == "" && n.WebhookURLEnv == "" {
+		add("notify: set slack_webhook_env or webhook_url_env (or remove notify)")
+	}
+	for key, v := range map[string]string{"slack_webhook_env": n.SlackWebhookEnv, "webhook_url_env": n.WebhookURLEnv} {
+		if v == "" {
+			continue
+		}
+		if strings.Contains(v, "://") {
+			add("notify.%s: give the name of an environment variable that holds the URL, not the URL itself (webhook URLs are secrets)", key)
+		} else if !envName.MatchString(v) {
+			add("notify.%s: must be an environment variable name such as RECOVERPROOF_SLACK_WEBHOOK", key)
+		}
+	}
+	return errs
 }
 
 func (l *LitestreamSource) validate() []error {

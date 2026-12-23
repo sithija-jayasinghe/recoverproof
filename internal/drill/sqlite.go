@@ -6,22 +6,26 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/sithija-jayasinghe/recoverproof/internal/config"
 
-	// Pure-Go SQLite driver, registered as "sqlite3". Only this file knows
-	// which driver is used.
-	_ "github.com/ncruces/go-sqlite3/driver"
+	// Pure-Go SQLite driver. Only this file knows which driver is used.
+	"github.com/ncruces/go-sqlite3"
+	"github.com/ncruces/go-sqlite3/driver"
+	"github.com/ncruces/go-sqlite3/ext/fts5"
+	"github.com/ncruces/go-sqlite3/ext/rtree"
 )
 
 // openSandbox opens the sandbox copy of the database.
 //
 // The copy is opened read-write so SQLite can create its own temporary files
-// for WAL-mode databases, but every connection is set query_only, so checks
-// and custom SQL cannot change data. The schema is not trusted (a backup may
-// be hostile) and memory-mapped I/O is off.
+// for WAL-mode databases, but checks and custom SQL cannot change data: every
+// statement is vetted by readOnly, and the connection is query_only as well.
+// The schema is not trusted (a backup may be hostile) and memory-mapped I/O
+// is off.
 func openSandbox(ctx context.Context, path string) (*sql.DB, error) {
 	q := url.Values{}
 	q.Set("mode", "rw")
@@ -29,9 +33,11 @@ func openSandbox(ctx context.Context, path string) (*sql.DB, error) {
 	q.Add("_pragma", "trusted_schema(0)")
 	q.Add("_pragma", "cell_size_check(1)")
 	q.Add("_pragma", "mmap_size(0)")
-	u := url.URL{Scheme: "file", Path: path, RawQuery: q.Encode()}
+	u := fileURI(filepath.ToSlash(path))
+	u.RawQuery = q.Encode()
 
-	db, err := sql.Open("sqlite3", u.String())
+	// setUpSandbox runs after the pragmas above, on every new connection.
+	db, err := driver.Open(u.String(), setUpSandbox)
 	if err != nil {
 		return nil, err
 	}
@@ -43,6 +49,81 @@ func openSandbox(ctx context.Context, path string) (*sql.DB, error) {
 		return nil, fmt.Errorf("cannot open as a SQLite database: %w", err)
 	}
 	return db, nil
+}
+
+// fileURI turns an absolute path with forward slashes into a file: URI. A
+// Windows path such as C:/dir/x.db becomes file:C:/dir/x.db: with file:// the
+// drive is read as a host name, and with file:/// the driver looks for a
+// directory called /C:.
+func fileURI(path string) *url.URL {
+	if strings.HasPrefix(path, "/") {
+		return &url.URL{Scheme: "file", Path: path}
+	}
+	escaped := (&url.URL{Path: "/" + path}).EscapedPath()
+	return &url.URL{Scheme: "file", Opaque: strings.TrimPrefix(escaped, "/")}
+}
+
+// setUpSandbox prepares a new connection to the restored copy.
+func setUpSandbox(c *sqlite3.Conn) error {
+	// Without these modules, SQLite cannot read full-text and R-Tree tables,
+	// and integrity_check passes over their indexes without checking them.
+	if err := errors.Join(fts5.Register(c), rtree.Register(c)); err != nil {
+		return err
+	}
+	// The first use of a virtual table prepares its module's own statements,
+	// writes included, which readOnly would refuse. So connect them all now.
+	// Errors are left for the checks to report.
+	for _, name := range virtualTables(c) {
+		if stmt, _, err := c.Prepare("SELECT 1 FROM " + quoteIdent(name)); err == nil {
+			_ = stmt.Close()
+		}
+	}
+	return c.SetAuthorizer(readOnly)
+}
+
+// virtualTables names the virtual tables in the main database.
+func virtualTables(c *sqlite3.Conn) []string {
+	stmt, _, err := c.Prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND rootpage = 0")
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = stmt.Close() }()
+	var names []string
+	for stmt.Step() {
+		names = append(names, stmt.ColumnText(0))
+	}
+	return names
+}
+
+// readPragmas are the pragmas that take an argument and only read.
+var readPragmas = map[string]bool{
+	"foreign_key_check": true,
+	"foreign_key_list":  true,
+	"index_info":        true,
+	"index_list":        true,
+	"index_xinfo":       true,
+	"integrity_check":   true,
+	"quick_check":       true,
+	"table_info":        true,
+	"table_list":        true,
+	"table_xinfo":       true,
+}
+
+// readOnly is a SQLite authorizer: SQLite asks it about every action while it
+// compiles a statement, before anything runs. Only reading is allowed.
+// query_only alone is not enough, because a statement can switch it off.
+func readOnly(action sqlite3.AuthorizerActionCode, name, arg, _, _ string) sqlite3.AuthorizerReturnCode {
+	switch action {
+	case sqlite3.AUTH_SELECT, sqlite3.AUTH_READ, sqlite3.AUTH_FUNCTION, sqlite3.AUTH_RECURSIVE:
+		return sqlite3.AUTH_OK
+	case sqlite3.AUTH_PRAGMA:
+		// Without an argument a pragma reports a setting; with one it
+		// usually changes it.
+		if arg == "" || readPragmas[strings.ToLower(name)] {
+			return sqlite3.AUTH_OK
+		}
+	}
+	return sqlite3.AUTH_DENY
 }
 
 // checkIntegrity runs PRAGMA integrity_check. It passes only when SQLite

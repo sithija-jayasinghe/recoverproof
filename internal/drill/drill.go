@@ -81,6 +81,8 @@ type run struct {
 type fetchFunc func(dir string) (copyResult, bool)
 
 func (d *run) execute(ctx context.Context) {
+	sweepSandboxes(d.opt.TempDir, time.Now())
+
 	// 1. Prechecks, which depend on where the backup is.
 	var fetch fetchFunc
 	switch {
@@ -97,13 +99,18 @@ func (d *run) execute(ctx context.Context) {
 	}
 
 	// 2. Restore into a sandbox.
-	dir, err := os.MkdirTemp(d.opt.TempDir, "recoverproof-")
+	dir, err := newSandbox(d.opt.TempDir, time.Now().Add(time.Duration(d.cfg.Timeout)))
 	if err != nil {
 		d.fail("restore.sandbox", "restore", fmt.Sprintf("cannot create sandbox directory: %v", err))
 		d.notRun("the sandbox could not be created")
 		return
 	}
-	defer func() { _ = os.RemoveAll(dir) }()
+	defer func() {
+		// Restored data must not be left behind unnoticed.
+		if err := removeAll(dir); err != nil {
+			d.fail("cleanup.sandbox", "cleanup", fmt.Sprintf("cannot remove the sandbox with the restored data: %v", err))
+		}
+	}()
 
 	restoreStart := d.opt.Now()
 	cp, ok := fetch(dir)

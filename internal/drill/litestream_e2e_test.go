@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -78,7 +77,7 @@ func TestRealLitestreamFileReplica(t *testing.T) {
 
 	// Write while replication runs, so the replica has more than a snapshot.
 	time.Sleep(2 * time.Second)
-	u := url.URL{Scheme: "file", Path: live}
+	u := fileURI(filepath.ToSlash(live))
 	db, err := sql.Open("sqlite3", u.String())
 	if err != nil {
 		t.Fatal(err)

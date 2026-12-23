@@ -228,6 +228,31 @@ func TestParseSize(t *testing.T) {
 	}
 }
 
+// A second YAML document used to be ignored, so its checks never ran and the
+// drill could pass without them.
+func TestParseRejectsMoreThanOneDocument(t *testing.T) {
+	base := "drill: d\nsource: {type: sqlite, path: x.db}\n"
+	for name, extra := range map[string]string{
+		"checks after a separator":   "---\nchecks: {min_rows: {leads: 999}}\n",
+		"empty second document":      "---\n",
+		"broken second document":     "---\nchecks: {min_rows\n",
+		"document after an end mark": "...\n---\ndrill: other\n",
+	} {
+		if _, err := Parse([]byte(base + extra)); err == nil {
+			t.Errorf("%s: want an error", name)
+		}
+	}
+	for name, ok := range map[string]string{
+		"leading separator": "---\n" + base,
+		"end mark":          base + "...\n",
+		"trailing comment":  base + "# the end\n",
+	} {
+		if _, err := Parse([]byte(ok)); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
 func TestParseDuration(t *testing.T) {
 	tests := map[string]time.Duration{
 		"30s":   30 * time.Second,
