@@ -114,10 +114,10 @@ volumes: {files: }
 	}{
 		{Smoke{Service: "web", Port: 8000, Path: "/health", Status: 200}, ""},
 		{Smoke{Service: "web", Port: 8000, Path: "/notes/2?x=1", Status: 200, Contains: "second"}, ""},
-		{Smoke{Service: "web", Port: 8000, Path: "/notes/2", Status: 200, Contains: "s3cr3t-not-there"}, "does not contain the expected text"},
+		{Smoke{Service: "web", Port: 8000, Path: "/notes/2", Status: 200, Contains: "s3cr3t-not-there"}, "the page does not contain the expected text"},
 		{Smoke{Service: "web", Port: 8000, Path: "/notes/99", Status: 200}, "got status 404, want 200"},
-		{Smoke{Service: "web", Port: 9999, Path: "/", Status: 200}, "nothing is listening on that port"},
-		{Smoke{Service: "db", Port: 80, Path: "/", Status: 200}, "no such service"},
+		{Smoke{Service: "web", Port: 9999, Path: "/", Status: 200}, "no answer: nothing is listening on that port"},
+		{Smoke{Service: "db", Port: 80, Path: "/", Status: 200}, "no answer: no such service"},
 	}
 	var in []Smoke
 	for _, x := range pages {
