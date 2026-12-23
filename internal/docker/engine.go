@@ -27,6 +27,8 @@ type Engine struct {
 
 	program string
 	env     []string
+	// dir is a private directory for short-lived files.
+	dir string
 }
 
 // String describes the engine for reports.
@@ -54,7 +56,7 @@ func find(ctx context.Context, dir, program, goos string) (*Engine, error) {
 
 	// Which engine the user's own settings point at. This is the only
 	// command that sees them; every later one gets the answer spelled out.
-	e := &Engine{program: path}
+	e := &Engine{program: path, dir: dir}
 	for _, name := range []string{"HOME", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG"} {
 		if v, ok := os.LookupEnv(name); ok {
 			e.env = append(e.env, name+"="+v)
