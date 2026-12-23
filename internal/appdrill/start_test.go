@@ -156,7 +156,7 @@ func TestStartFailsClearly(t *testing.T) {
 	w := newWorld(t)
 	// one is an app with one service, which has the given extra lines.
 	one := func(extra string) string {
-		return "services:\n  web:\n    image: ${IMAGE}\n    volumes: [\"d:/app/data\"]\n    environment: {DATABASE: /app/data/db/notes.db}\n" + extra + "volumes: {d: }\n"
+		return "services:\n  web:\n    image: ${IMAGE}\n    volumes: [\"files:/app/data\"]\n    environment: {DATABASE: /app/data/db/notes.db}\n" + extra + "volumes: {files: }\n"
 	}
 	good := restored(t)
 	for _, tt := range []struct {
@@ -178,7 +178,7 @@ func TestStartFailsClearly(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			file := strings.Replace(tt.file, "volumes: {d: }", "  job:\n    image: ${IMAGE}\n    command: [exit, \"5\"]\n  slow:\n    image: ${IMAGE}\n    command: [sleep]\nvolumes: {d: }", 1)
+			file := strings.Replace(tt.file, "volumes: {files: }", "  job:\n    image: ${IMAGE}\n    command: [exit, \"5\"]\n  slow:\n    image: ${IMAGE}\n    command: [sleep]\nvolumes: {files: }", 1)
 			services := tt.services
 			if services == nil {
 				services = []string{"web"}
