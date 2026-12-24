@@ -7,7 +7,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -210,6 +212,17 @@ func TestContainerSettings(t *testing.T) {
 	// An image that is not on the machine is refused, not downloaded.
 	if _, err := p.Create(ctx, Container{Name: "missing", Image: "recoverproof.invalid/nope:1"}); err == nil {
 		t.Error("a missing image must fail")
+	}
+}
+
+// Docker refuses a container that may use more processors than there are,
+// which is why the limit has to fit the machine.
+func TestDockerRefusesTooManyCPUs(t *testing.T) {
+	dockertest.Require(t)
+	image := buildProbeImage(t, dockertest.ID(t))
+	out, err := exec.Command("docker", "create", "--cpus", strconv.Itoa(runtime.NumCPU()+1), image).CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "CPUs available") {
+		t.Errorf("got %v: %s", err, out)
 	}
 }
 

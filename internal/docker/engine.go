@@ -28,6 +28,8 @@ type Engine struct {
 
 	program string
 	env     []string
+	// cpus is how many processors the engine has.
+	cpus int
 	// dir is a private directory for short-lived files.
 	dir string
 }
@@ -97,6 +99,7 @@ func find(ctx context.Context, dir, program, goos string) (*Engine, error) {
 		OSType          string
 		OperatingSystem string
 		SecurityOptions []string
+		NCPU            int
 	}
 	if err := e.runJSON(ctx, &info, "info", "--format", "{{json .}}"); err != nil {
 		return nil, fmt.Errorf("cannot read Docker's settings: %w", err)
@@ -109,8 +112,16 @@ func find(ctx context.Context, dir, program, goos string) (*Engine, error) {
 	case strings.Contains(strings.Join(info.SecurityOptions, " "), "rootless"):
 		return nil, errors.New("this Docker runs rootless, where the drill's isolation is not proven yet")
 	}
+	e.cpus = info.NCPU
 	return e, nil
 }
+
+// maxCPUs is the most processors one container of a drill may use.
+const maxCPUs = 2
+
+// cpuLimit is what to give a container. Docker refuses one that may use more
+// processors than there are, so a small server gets a smaller limit.
+func (e *Engine) cpuLimit() string { return strconv.Itoa(max(1, min(maxCPUs, e.cpus))) }
 
 // run runs docker and returns what it printed, trimmed.
 func (e *Engine) run(ctx context.Context, args ...string) (string, error) {

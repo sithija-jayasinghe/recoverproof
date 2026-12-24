@@ -163,7 +163,7 @@ func (p *Project) Create(ctx context.Context, c Container) (string, error) {
 		"--no-healthcheck",
 		"--security-opt", "no-new-privileges",
 		"--cap-drop", "NET_RAW", "--cap-drop", "MKNOD",
-		"--pids-limit", "512", "--memory", "2g", "--cpus", "2",
+		"--pids-limit", "512", "--memory", "2g", "--cpus", p.engine.cpuLimit(),
 	)
 	if c.Locked {
 		c.User, c.ReadOnly = "65534:65534", true
