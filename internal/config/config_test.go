@@ -299,6 +299,35 @@ func TestParseRejectsMoreThanOneDocument(t *testing.T) {
 	}
 }
 
+// A setting with nothing after it must not quietly switch a check off.
+func TestParseRejectsEmptySettings(t *testing.T) {
+	const base = "drill: d\nsource: {type: sqlite, path: x.db}\n"
+	const app = base + "app:\n  compose_file: c.yml\n  services: [web]\n  database: /data/app.db\n  pages:\n    - name: p\n      service: web\n      port: 80\n      path: /\n"
+	for name, tt := range map[string]struct{ text, want string }{
+		"app":             {base + "app:\n", "line 3: app has no value"},
+		"notify":          {base + "notify:\n", "notify has no value"},
+		"checks":          {base + "checks:\n", "checks has no value"},
+		"freshness":       {base + "checks:\n  freshness:\n", "line 4: checks.freshness has no value"},
+		"sql":             {base + "checks:\n  sql: null\n", "checks.sql has no value"},
+		"foreign keys":    {base + "checks:\n  foreign_keys: ~\n", "checks.foreign_keys has no value"},
+		"rows of a table": {base + "checks:\n  min_rows:\n    leads:\n", "checks.min_rows.leads has no value"},
+		"text of a page":  {app + "      contains:\n", "app.pages[0].contains has no value"},
+	} {
+		if _, err := Parse([]byte(tt.text)); err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%s: got %v, want %q", name, err, tt.want)
+		}
+	}
+	for name, text := range map[string]string{
+		"everything filled in": app + "      contains: hello\n",
+		"no optional parts":    base,
+		"empty elsewhere":      base + "report:\n",
+	} {
+		if _, err := Parse([]byte(text)); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
 func TestParseDuration(t *testing.T) {
 	tests := map[string]time.Duration{
 		"30s":   30 * time.Second,

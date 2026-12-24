@@ -373,6 +373,9 @@ func Parse(data []byte) (*Config, error) {
 	if err := dec.Decode(new(yaml.Node)); !errors.Is(err, io.EOF) {
 		return nil, errors.New(`config: only one YAML document is allowed; remove the "---" line and what follows it, or merge the two`)
 	}
+	if err := checkNotEmpty(data); err != nil {
+		return nil, err
+	}
 	if cfg.App != nil {
 		if cfg.App.ReadyWithin == 0 {
 			cfg.App.ReadyWithin = Duration(defaultReady)
@@ -402,6 +405,47 @@ func Parse(data []byte) (*Config, error) {
 		cfg.Source.Litestream.MaxSize = defaultMaxSize
 	}
 	return &cfg, nil
+}
+
+// checkNotEmpty refuses settings with nothing after them in the parts of the
+// config that add checks or alerts. The decoder reads "freshness:" on its own
+// as no freshness check, so a drill would pass without it.
+func checkNotEmpty(data []byte) error {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
+	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return nil
+	}
+	var errs []error
+	var walk func(where string, n *yaml.Node)
+	walk = func(where string, n *yaml.Node) {
+		switch n.Kind {
+		case yaml.AliasNode:
+			walk(where, n.Alias)
+		case yaml.ScalarNode:
+			if n.Tag == "!!null" {
+				errs = append(errs, fmt.Errorf("config: line %d: %s has no value; fill it in or remove the line", n.Line, where))
+			}
+		case yaml.SequenceNode:
+			for i, c := range n.Content {
+				walk(fmt.Sprintf("%s[%d]", where, i), c)
+			}
+		case yaml.MappingNode:
+			for i := 0; i+1 < len(n.Content); i += 2 {
+				walk(where+"."+n.Content[i].Value, n.Content[i+1])
+			}
+		}
+	}
+	root := doc.Content[0]
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		switch key := root.Content[i].Value; key {
+		case "checks", "app", "notify":
+			walk(key, root.Content[i+1])
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func (c *Config) validate() error {
