@@ -243,7 +243,95 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 	cfg.resolvePaths(filepath.Dir(path))
+	if err := cfg.checkOutputs(path); err != nil {
+		return nil, fmt.Errorf("config: %w", err)
+	}
 	return cfg, nil
+}
+
+// checkOutputs refuses to write the report or the app's log over a file that
+// matters. Both replace what is there, so one wrong path would destroy the
+// backup that the drill has just tested.
+func (c *Config) checkOutputs(configPath string) error {
+	inputs := []struct{ what, path string }{{"the config file", configPath}, {"the backup (source.path)", c.Source.Path}}
+	outputs := []struct{ key, path string }{{"report.path", c.Report.Path}}
+	if a := c.App; a != nil {
+		inputs = append(inputs, struct{ what, path string }{"app.compose_file", a.ComposeFile}, struct{ what, path string }{"app.env_file", a.EnvFile})
+		if a.Logs != "" {
+			outputs = append(outputs, struct{ key, path string }{"app.logs", a.Logs})
+		}
+	}
+	var errs []error
+	for i, out := range outputs {
+		for _, in := range inputs {
+			if in.path != "" && samePath(out.path, in.path) {
+				errs = append(errs, fmt.Errorf("%s: would overwrite %s; choose another file", out.key, in.what))
+			}
+		}
+		if i > 0 && samePath(out.path, outputs[0].path) {
+			errs = append(errs, fmt.Errorf("%s: must not be the same file as %s", out.key, outputs[0].key))
+		}
+		if l := c.Source.Litestream; l != nil && inReplica(out.path, l.URL) {
+			errs = append(errs, fmt.Errorf("%s: is inside the Litestream replica; choose another folder", out.key))
+		}
+		if fi, err := os.Stat(out.path); err == nil && fi.IsDir() {
+			errs = append(errs, fmt.Errorf("%s: is a folder; give the name of a file", out.key))
+		} else if isDatabase(out.path) {
+			errs = append(errs, fmt.Errorf("%s: would overwrite a SQLite database; choose another file", out.key))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// samePath reports whether two paths lead to the same file, also through a
+// link or in other capitals.
+func samePath(a, b string) bool {
+	if absolute(a) == absolute(b) {
+		return true
+	}
+	fa, errA := os.Stat(a)
+	fb, errB := os.Stat(b) // #nosec G703 -- only looks, at paths from the user's own config.
+	return errA == nil && errB == nil && os.SameFile(fa, fb)
+}
+
+func absolute(p string) string {
+	if abs, err := filepath.Abs(p); err == nil {
+		return abs
+	}
+	return filepath.Clean(p)
+}
+
+// inReplica reports whether path is in the folder of a file:// replica.
+func inReplica(path, replica string) bool {
+	u, err := url.Parse(replica)
+	if err != nil || u.Scheme != "file" {
+		return false
+	}
+	root := filepath.FromSlash(u.Path)
+	for dir := filepath.Dir(absolute(path)); ; dir = filepath.Dir(dir) {
+		if samePath(dir, root) {
+			return true
+		}
+		if dir == filepath.Dir(dir) {
+			return false
+		}
+	}
+}
+
+// isDatabase reports whether path is an existing SQLite database.
+func isDatabase(path string) bool {
+	const magic = "SQLite format 3\x00"
+	if fi, err := os.Stat(path); err != nil || !fi.Mode().IsRegular() {
+		return false
+	}
+	f, err := os.Open(path) // #nosec G304 -- the path is from the user's own config.
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	head := make([]byte, len(magic))
+	_, err = io.ReadFull(f, head)
+	return err == nil && string(head) == magic
 }
 
 // AlertTarget reads just enough of a config that Load refused to report the
