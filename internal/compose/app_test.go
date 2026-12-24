@@ -119,6 +119,10 @@ func TestLoadWithRealCompose(t *testing.T) {
 	}
 	assertApp(t, got, wantShop())
 
+	// An app may call its settings what it likes. Were docker told about
+	// these, it would look for another machine.
+	checkOwnNames(t, e)
+
 	// Compose's own errors can quote the file.
 	_, err = e.ComposeConfig(context.Background(), []byte("services: {web: {image: 'a', init: s3cr3t}}"), nil)
 	if err == nil || strings.Contains(err.Error(), "s3cr3t") {
@@ -191,6 +195,39 @@ func TestReadRefuses(t *testing.T) {
 		if _, err := Read([]byte(one("")), nil, Options{Services: []string{"web"}, Database: bad}); err == nil || !strings.Contains(err.Error(), "absolute path") {
 			t.Errorf("database %q: got %v", bad, err)
 		}
+	}
+}
+
+// checkOwnNames loads an app whose settings are named like docker's.
+func checkOwnNames(t *testing.T, n Normalizer) {
+	t.Helper()
+	name := filepath.Join(t.TempDir(), "docker-compose.yml")
+	if err := os.WriteFile(name, []byte("services:\n  web:\n    image: app:1\n    env_file: .env\n    environment: [DOCKER_MODE, LD_THEME]\n    volumes: [\"./data:/data\"]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{"DOCKER_HOST": "tcp://127.0.0.1:1", "DOCKER_MODE": "init", "COMPOSE_FILE": "/nope", "LD_THEME": "dark", "LD_PRELOAD": "/nope.so", "PATH": "/app/bin"}
+	app, err := Load(context.Background(), n, name, Options{Services: []string{"web"}, Env: env, Database: "/data/app.db"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := app.Services[0].Env; !reflect.DeepEqual(got, env) {
+		t.Errorf("the app got %v, want %v", got, env)
+	}
+}
+
+// recordCompose answers like docker compose config and keeps what it was told.
+type recordCompose struct{ env map[string]string }
+
+func (r *recordCompose) ComposeConfig(_ context.Context, _ []byte, env map[string]string) ([]byte, error) {
+	r.env = env
+	return []byte(`{"name":"x","services":{"web":{"image":"app:1","environment":{"DOCKER_MODE":null,"LD_THEME":"dark"},"volumes":[{"type":"bind","source":"/x","target":"/data"}]}}}`), nil
+}
+
+func TestDockerIsNotSteeredByTheAppsVariables(t *testing.T) {
+	r := &recordCompose{}
+	checkOwnNames(t, r)
+	if want := map[string]string{"LD_THEME": "dark"}; !reflect.DeepEqual(r.env, want) {
+		t.Errorf("docker compose was told %v, want %v", r.env, want)
 	}
 }
 

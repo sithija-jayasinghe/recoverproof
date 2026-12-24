@@ -140,6 +140,30 @@ func TestReduceAllows(t *testing.T) {
 	}
 }
 
+// The docker program has its own meaning for some names. It is not told about
+// the drill's value, so a file that needs it there cannot be read right.
+func TestReduceVariablesOfDocker(t *testing.T) {
+	env := map[string]string{"DOCKER_HOST": "s3cr3t", "DOCKER_TAG": "s3cr3t", "HOME": "s3cr3t", "LD_PRELOAD": "s3cr3t", "LD_CONTAINER_NAME": "links"}
+	for extra, want := range map[string]string{
+		"    command: run ${DOCKER_TAG}\n":           "variable DOCKER_TAG, which",
+		"    command: run ${DOCKER_TAG:-1}\n":        "variable DOCKER_TAG, which",
+		"    command: run $LD_PRELOAD\n":             "variable LD_PRELOAD, which",
+		"    environment: [HOME]\n":                  "variable HOME, which",
+		"    command: run ${DOCKER_CONFIG:-x}\n":     "variable DOCKER_CONFIG, which",
+		"    command: run ${COMPOSE_X:-1}\n":         "",
+		"    environment: [DOCKER_TAG]\n":            "",
+		"    container_name: ${LD_CONTAINER_NAME}\n": "",
+	} {
+		_, err := Reduce([]byte("services:\n  web:\n    image: app:1\n"+extra), []string{"web"}, env)
+		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+			t.Errorf("%q: got %v, want %q", extra, err, want)
+		}
+		if err != nil && strings.Contains(err.Error(), "s3cr3t") {
+			t.Errorf("%q: the error shows the value", extra)
+		}
+	}
+}
+
 func TestReduceErrorsDoNotShowValues(t *testing.T) {
 	file := `services:
   web:

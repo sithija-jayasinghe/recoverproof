@@ -110,7 +110,7 @@ func Load(ctx context.Context, n Normalizer, name string, opt Options) (*App, er
 	if err != nil {
 		return nil, err
 	}
-	out, err := n.ComposeConfig(ctx, small.YAML, opt.Env)
+	out, err := n.ComposeConfig(ctx, small.YAML, forDocker(opt.Env))
 	if err != nil {
 		return nil, err
 	}
@@ -212,6 +212,9 @@ func Read(data []byte, usesEnvFile []string, opt Options) (*App, error) {
 		for _, k := range sortedKeys(in.Environment) {
 			if v := in.Environment[k]; v != nil {
 				s.Env[k] = *v
+			} else if v, ok := opt.Env[k]; ok {
+				// Compose was not told about it: see forDocker.
+				s.Env[k] = v
 			} else {
 				add("service %s: needs the variable %s, which is not in app.env_file", name, clip(k))
 			}
