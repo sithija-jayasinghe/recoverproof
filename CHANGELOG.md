@@ -7,6 +7,13 @@ change the config or report format.
 
 ## [Unreleased]
 
+### Fixed
+
+- `app.env_file` refused every variable starting with `LD_`, `DOCKER_` or
+  `COMPOSE_`, so apps with such settings, linkding for one, could not be
+  drilled. The app now gets them. The docker program on your machine still
+  does not.
+
 ## [0.3.1] - 2026-12-24
 
 Bug fixes. Please update: in every earlier version, a drill could replace the

@@ -187,7 +187,13 @@ func TestParseEnv(t *testing.T) {
 	if fmt.Sprint(env) != fmt.Sprint(want) {
 		t.Errorf("got %q, want %q", env, want)
 	}
-	for _, line := range []string{"no equals sign", "=x", "1A=x", "A B=x", "A=pa$$word", "A=x # note", `A="a\nb"`, `A="$B"`, "A='it's'", "A=\"x", "A=1\nA=2", "PATH=/evil", "HOME=/x", "DOCKER_HOST=tcp://prod", "COMPOSE_FILE=x", "LD_PRELOAD=x"} {
+	// An app may call its settings what it likes; docker is not told of these.
+	for _, name := range []string{"LD_SUPERUSER_NAME", "LD_PRELOAD", "DOCKER_HOST", "COMPOSE_FILE", "PATH", "HOME"} {
+		if env, err := ParseEnv([]byte(name + "=x")); err != nil || env[name] != "x" {
+			t.Errorf("%s: got %q, %v", name, env, err)
+		}
+	}
+	for _, line := range []string{"no equals sign", "=x", "1A=x", "A B=x", "A=pa$$word", "A=x # note", `A="a\nb"`, `A="$B"`, "A='it's'", "A=\"x", "A=1\nA=2"} {
 		if _, err := ParseEnv([]byte(line)); err == nil {
 			t.Errorf("%q: want an error", line)
 		}

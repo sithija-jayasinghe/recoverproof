@@ -30,10 +30,6 @@ func ParseEnv(data []byte) (map[string]string, error) {
 		if _, twice := env[name]; twice {
 			errs = append(errs, fmt.Errorf("env_file line %d: %s is set twice", i+1, name))
 		}
-		// These would steer the docker program itself.
-		if name == "PATH" || name == "HOME" || strings.HasPrefix(name, "DOCKER_") || strings.HasPrefix(name, "COMPOSE_") || strings.HasPrefix(name, "LD_") {
-			errs = append(errs, fmt.Errorf("env_file line %d: %s cannot be set here", i+1, name))
-		}
 		v, ok := unquote(value)
 		if !ok {
 			errs = append(errs, fmt.Errorf(`env_file line %d: put the value of %s in single quotes ('...')`, i+1, name))
