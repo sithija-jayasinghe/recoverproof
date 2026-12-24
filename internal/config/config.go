@@ -243,7 +243,95 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 	cfg.resolvePaths(filepath.Dir(path))
+	if err := cfg.checkOutputs(path); err != nil {
+		return nil, fmt.Errorf("config: %w", err)
+	}
 	return cfg, nil
+}
+
+// checkOutputs refuses to write the report or the app's log over a file that
+// matters. Both replace what is there, so one wrong path would destroy the
+// backup that the drill has just tested.
+func (c *Config) checkOutputs(configPath string) error {
+	inputs := []struct{ what, path string }{{"the config file", configPath}, {"the backup (source.path)", c.Source.Path}}
+	outputs := []struct{ key, path string }{{"report.path", c.Report.Path}}
+	if a := c.App; a != nil {
+		inputs = append(inputs, struct{ what, path string }{"app.compose_file", a.ComposeFile}, struct{ what, path string }{"app.env_file", a.EnvFile})
+		if a.Logs != "" {
+			outputs = append(outputs, struct{ key, path string }{"app.logs", a.Logs})
+		}
+	}
+	var errs []error
+	for i, out := range outputs {
+		for _, in := range inputs {
+			if in.path != "" && samePath(out.path, in.path) {
+				errs = append(errs, fmt.Errorf("%s: would overwrite %s; choose another file", out.key, in.what))
+			}
+		}
+		if i > 0 && samePath(out.path, outputs[0].path) {
+			errs = append(errs, fmt.Errorf("%s: must not be the same file as %s", out.key, outputs[0].key))
+		}
+		if l := c.Source.Litestream; l != nil && inReplica(out.path, l.URL) {
+			errs = append(errs, fmt.Errorf("%s: is inside the Litestream replica; choose another folder", out.key))
+		}
+		if fi, err := os.Stat(out.path); err == nil && fi.IsDir() {
+			errs = append(errs, fmt.Errorf("%s: is a folder; give the name of a file", out.key))
+		} else if isDatabase(out.path) {
+			errs = append(errs, fmt.Errorf("%s: would overwrite a SQLite database; choose another file", out.key))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// samePath reports whether two paths lead to the same file, also through a
+// link or in other capitals.
+func samePath(a, b string) bool {
+	if absolute(a) == absolute(b) {
+		return true
+	}
+	fa, errA := os.Stat(a)
+	fb, errB := os.Stat(b) // #nosec G703 -- only looks, at paths from the user's own config.
+	return errA == nil && errB == nil && os.SameFile(fa, fb)
+}
+
+func absolute(p string) string {
+	if abs, err := filepath.Abs(p); err == nil {
+		return abs
+	}
+	return filepath.Clean(p)
+}
+
+// inReplica reports whether path is in the folder of a file:// replica.
+func inReplica(path, replica string) bool {
+	u, err := url.Parse(replica)
+	if err != nil || u.Scheme != "file" {
+		return false
+	}
+	root := filepath.FromSlash(u.Path)
+	for dir := filepath.Dir(absolute(path)); ; dir = filepath.Dir(dir) {
+		if samePath(dir, root) {
+			return true
+		}
+		if dir == filepath.Dir(dir) {
+			return false
+		}
+	}
+}
+
+// isDatabase reports whether path is an existing SQLite database.
+func isDatabase(path string) bool {
+	const magic = "SQLite format 3\x00"
+	if fi, err := os.Stat(path); err != nil || !fi.Mode().IsRegular() {
+		return false
+	}
+	f, err := os.Open(path) // #nosec G304 -- the path is from the user's own config.
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	head := make([]byte, len(magic))
+	_, err = io.ReadFull(f, head)
+	return err == nil && string(head) == magic
 }
 
 // AlertTarget reads just enough of a config that Load refused to report the
@@ -285,6 +373,9 @@ func Parse(data []byte) (*Config, error) {
 	if err := dec.Decode(new(yaml.Node)); !errors.Is(err, io.EOF) {
 		return nil, errors.New(`config: only one YAML document is allowed; remove the "---" line and what follows it, or merge the two`)
 	}
+	if err := checkNotEmpty(data); err != nil {
+		return nil, err
+	}
 	if cfg.App != nil {
 		if cfg.App.ReadyWithin == 0 {
 			cfg.App.ReadyWithin = Duration(defaultReady)
@@ -314,6 +405,47 @@ func Parse(data []byte) (*Config, error) {
 		cfg.Source.Litestream.MaxSize = defaultMaxSize
 	}
 	return &cfg, nil
+}
+
+// checkNotEmpty refuses settings with nothing after them in the parts of the
+// config that add checks or alerts. The decoder reads "freshness:" on its own
+// as no freshness check, so a drill would pass without it.
+func checkNotEmpty(data []byte) error {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
+	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return nil
+	}
+	var errs []error
+	var walk func(where string, n *yaml.Node)
+	walk = func(where string, n *yaml.Node) {
+		switch n.Kind {
+		case yaml.AliasNode:
+			walk(where, n.Alias)
+		case yaml.ScalarNode:
+			if n.Tag == "!!null" {
+				errs = append(errs, fmt.Errorf("config: line %d: %s has no value; fill it in or remove the line", n.Line, where))
+			}
+		case yaml.SequenceNode:
+			for i, c := range n.Content {
+				walk(fmt.Sprintf("%s[%d]", where, i), c)
+			}
+		case yaml.MappingNode:
+			for i := 0; i+1 < len(n.Content); i += 2 {
+				walk(where+"."+n.Content[i].Value, n.Content[i+1])
+			}
+		}
+	}
+	root := doc.Content[0]
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		switch key := root.Content[i].Value; key {
+		case "checks", "app", "notify":
+			walk(key, root.Content[i+1])
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func (c *Config) validate() error {

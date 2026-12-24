@@ -88,6 +88,23 @@ func (w world) load(t *testing.T, file string, services ...string) *compose.App 
 	return app
 }
 
+// loadWith is load with the user's start_empty list.
+func (w world) loadWith(t *testing.T, file string, startEmpty []string, services ...string) *compose.App {
+	t.Helper()
+	name := filepath.Join(t.TempDir(), "docker-compose.yml")
+	if err := os.WriteFile(name, []byte(file), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	app, err := compose.Load(context.Background(), w.engine, name, compose.Options{
+		Services: services, Database: "/app/data/db/notes.db", StartEmpty: startEmpty,
+		Env: map[string]string{"IMAGE": w.notes},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return app
+}
+
 func (w world) project(t *testing.T) *docker.Project {
 	t.Helper()
 	ctx := context.Background()
@@ -149,6 +166,88 @@ func TestStartRunsTheAppOnTheRestoredData(t *testing.T) {
 	// The app wrote to its copy when it started. The checked one is as it was.
 	if got := hashOf(t, db.Path); got != db.SHA256 {
 		t.Error("the app changed the checked database")
+	}
+}
+
+// The image runs as an ordinary user and does not have the folder, so nothing
+// but the drill can make it writable.
+func TestAnOrdinaryUserCanWriteToAnEmptyMount(t *testing.T) {
+	w := newWorld(t)
+	app := w.loadWith(t, `services:
+  web:
+    image: ${IMAGE}
+    command: [write, /app/cache/file]
+    volumes: ["files:/app/data", "./cache:/app/cache"]
+volumes: {files: }
+`, []string{"web:/app/cache"}, "web")
+	p := w.project(t)
+	run, err := Start(context.Background(), w.engine, p, app, restored(t), 20*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Second)
+	if err := run.StillUp(context.Background(), p); err != nil {
+		t.Errorf("the app could not write: %v", err)
+	}
+}
+
+// An empty command or entrypoint must mean what it means to Compose.
+func TestEmptyCommandIsLikeCompose(t *testing.T) {
+	w := newWorld(t)
+	for name, extra := range map[string]string{
+		"none":                 "",
+		"empty command":        "    command: []\n",
+		"empty command, text":  "    command: \"\"\n",
+		"empty entrypoint":     "    entrypoint: []\n",
+		"entrypoint only":      "    entrypoint: [/notes]\n",
+		"both, command empty":  "    entrypoint: [/notes, sleep]\n    command: []\n",
+		"entrypoint then args": "    entrypoint: [/notes]\n    command: [sleep]\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			file := "services:\n  web:\n    image: ${IMAGE}\n" + extra + "    volumes: [\"files:/app/data\"]\nvolumes: {files: }\n"
+			dir, project := t.TempDir(), dockertest.ID(t)
+			compose := filepath.Join(dir, "docker-compose.yml")
+			if err := os.WriteFile(compose, []byte(strings.ReplaceAll(file, "${IMAGE}", w.notes)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			args := []string{"compose", "--project-name", project, "--file", compose}
+			t.Cleanup(func() { dockertest.Run(t, append(args, "down", "--volumes")...) })
+			dockertest.Run(t, append(args, "create")...)
+			what := func(name string) string {
+				return dockertest.Run(t, "container", "inspect", "--format", "{{json .Path}} {{json .Args}}", name)
+			}
+			want := what(project + "-web-1")
+
+			app, p := w.loadWith(t, file, nil, "web"), w.project(t)
+			s := app.Services[0]
+			image, err := w.engine.FindImage(context.Background(), s.Image)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := p.Create(context.Background(), docker.Container{Name: "web", Image: s.Image, Entrypoint: s.Entrypoint, Command: command(s, image)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := what(got); got != want {
+				t.Errorf("the drill runs %s, compose runs %s", got, want)
+			}
+		})
+	}
+}
+
+// Compose allows capitals and dots in a service's name.
+func TestServiceNames(t *testing.T) {
+	w := newWorld(t)
+	for _, name := range []string{"Web", "web.api", "a-service-with-a-name-of-more-than-forty-characters"} {
+		app := w.loadWith(t, "services:\n  "+name+":\n    image: ${IMAGE}\n    environment: {DATABASE: /app/data/db/notes.db}\n    volumes: [\"files:/app/data\"]\n    healthcheck: {test: [CMD, /notes, check, \"http://127.0.0.1:8000/health\"]}\nvolumes: {files: }\n", nil, name)
+		p := w.project(t)
+		if _, err := Start(context.Background(), w.engine, p, app, restored(t), 20*time.Second); err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if out := dockertest.Run(t, "run", "--rm", "--network", p.ID, w.probe, "/probe", "reach", "http://"+name+":8000/notes/2"); !strings.Contains(out, "note: second") {
+			t.Errorf("%s: the app answered %s", name, out)
+		}
 	}
 }
 
@@ -229,7 +328,7 @@ func TestHealthTest(t *testing.T) {
 
 func TestWriteArchive(t *testing.T) {
 	var b bytes.Buffer
-	if err := writeArchive(&b, "a/b/app.db", 4, strings.NewReader("data")); err != nil {
+	if err := writeArchive(&b, []string{"empty0"}, "a/b/app.db", 4, strings.NewReader("data")); err != nil {
 		t.Fatal(err)
 	}
 	var got []string
@@ -247,10 +346,10 @@ func TestWriteArchive(t *testing.T) {
 		}
 		got = append(got, h.Name)
 	}
-	if want := []string{"volume/", "volume/a/", "volume/a/b/", "volume/a/b/app.db"}; !slices.Equal(got, want) {
+	if want := []string{"empty0/", "volume/", "volume/a/", "volume/a/b/", "volume/a/b/app.db"}; !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q", got, want)
 	}
-	if err := writeArchive(io.Discard, "app.db", 3, strings.NewReader("longer")); err == nil {
+	if err := writeArchive(io.Discard, nil, "app.db", 3, strings.NewReader("longer")); err == nil {
 		t.Error("a database that grows while it is copied must fail")
 	}
 }

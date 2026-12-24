@@ -7,7 +7,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -213,12 +215,24 @@ func TestContainerSettings(t *testing.T) {
 	}
 }
 
+// Docker refuses a container that may use more processors than there are,
+// which is why the limit has to fit the machine.
+func TestDockerRefusesTooManyCPUs(t *testing.T) {
+	dockertest.Require(t)
+	image := buildProbeImage(t, dockertest.ID(t))
+	out, err := exec.Command("docker", "create", "--cpus", strconv.Itoa(runtime.NumCPU()+1), image).CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "CPUs available") {
+		t.Errorf("got %v: %s", err, out)
+	}
+}
+
 func TestCreateRefusesUnsafeInput(t *testing.T) {
 	p := &Project{ID: "recoverproof-drill-x", dir: t.TempDir(), network: "recoverproof-drill-x", engine: &Engine{program: "/nonexistent"}}
 	ok := Container{Name: "web", Image: "app:1"}
 	for name, change := range map[string]func(*Container){
 		"name with a slash":      func(c *Container) { c.Name = "../web" },
 		"option as a name":       func(c *Container) { c.Name = "--privileged" },
+		"name too long to find":  func(c *Container) { c.Name = strings.Repeat("a", 64) },
 		"option as an image":     func(c *Container) { c.Image = "--privileged" },
 		"no image":               func(c *Container) { c.Image = "" },
 		"somebody else's volume": func(c *Container) { c.Mounts = []Mount{{Volume: "prod-data", Target: "/data"}} },

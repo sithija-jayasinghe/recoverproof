@@ -97,3 +97,28 @@ func TestFindDoesNotPassTheEnvironmentOn(t *testing.T) {
 		}
 	}
 }
+
+// Docker refuses "--cpus 2" on a server with one processor, and with it every
+// app drill there.
+func TestCPULimitFitsTheMachine(t *testing.T) {
+	for ncpu, want := range map[string]string{"1": "1", "2": "2", "64": "2", "0": "1"} {
+		program, _ := fakeDocker(t, localHost, goodServer, `{"OSType":"linux","NCPU":`+ncpu+`}`)
+		e, err := find(context.Background(), t.TempDir(), program, "linux")
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The rest needs a docker that shows how it was called.
+		args := filepath.Join(t.TempDir(), "args")
+		script := "#!/bin/sh\n[ \"$1\" = create ] && echo \"$*\" > '" + args + "'\nexit 1\n"
+		e.program = filepath.Join(t.TempDir(), "docker")
+		if err := os.WriteFile(e.program, []byte(script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		p := &Project{ID: "recoverproof-drill-x", dir: t.TempDir(), network: "recoverproof-drill-x", engine: e}
+		_, _ = p.Create(context.Background(), Container{Name: "web", Image: "app:1"})
+		got, err := os.ReadFile(args)
+		if err != nil || !strings.Contains(string(got), " --cpus "+want+" ") {
+			t.Errorf("%s processors: docker got %q (%v), want --cpus %s", ncpu, got, err, want)
+		}
+	}
+}

@@ -1,8 +1,10 @@
 package config
 
 import (
+	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -297,6 +299,35 @@ func TestParseRejectsMoreThanOneDocument(t *testing.T) {
 	}
 }
 
+// A setting with nothing after it must not quietly switch a check off.
+func TestParseRejectsEmptySettings(t *testing.T) {
+	const base = "drill: d\nsource: {type: sqlite, path: x.db}\n"
+	const app = base + "app:\n  compose_file: c.yml\n  services: [web]\n  database: /data/app.db\n  pages:\n    - name: p\n      service: web\n      port: 80\n      path: /\n"
+	for name, tt := range map[string]struct{ text, want string }{
+		"app":             {base + "app:\n", "line 3: app has no value"},
+		"notify":          {base + "notify:\n", "notify has no value"},
+		"checks":          {base + "checks:\n", "checks has no value"},
+		"freshness":       {base + "checks:\n  freshness:\n", "line 4: checks.freshness has no value"},
+		"sql":             {base + "checks:\n  sql: null\n", "checks.sql has no value"},
+		"foreign keys":    {base + "checks:\n  foreign_keys: ~\n", "checks.foreign_keys has no value"},
+		"rows of a table": {base + "checks:\n  min_rows:\n    leads:\n", "checks.min_rows.leads has no value"},
+		"text of a page":  {app + "      contains:\n", "app.pages[0].contains has no value"},
+	} {
+		if _, err := Parse([]byte(tt.text)); err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%s: got %v, want %q", name, err, tt.want)
+		}
+	}
+	for name, text := range map[string]string{
+		"everything filled in": app + "      contains: hello\n",
+		"no optional parts":    base,
+		"empty elsewhere":      base + "report:\n",
+	} {
+		if _, err := Parse([]byte(text)); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
 func TestParseDuration(t *testing.T) {
 	tests := map[string]time.Duration{
 		"30s":   30 * time.Second,
@@ -315,4 +346,69 @@ func TestParseDuration(t *testing.T) {
 			t.Errorf("ParseDuration(%q) should fail", bad)
 		}
 	}
+}
+
+// The report and the app's log replace the file they name, so they must
+// never name one that matters.
+func TestLoadRefusesToOverwrite(t *testing.T) {
+	dir := t.TempDir()
+	db := "SQLite format 3\x00 and the data"
+	for name, text := range map[string]string{"backup.db": db, "live.db": db, "docker-compose.yml": "services:", "drill.env": "A=1", "old.json": "{}"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, d := range []string{"folder", "replica/ltx"} {
+		if err := os.MkdirAll(filepath.Join(dir, d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	local := "path: backup.db"
+	// On Windows this needs a path such as /C:/dir.
+	replica := "litestream: {url: \"" + (&url.URL{Scheme: "file", Path: "/" + strings.TrimPrefix(filepath.ToSlash(dir), "/") + "/replica"}).String() + "\"}"
+	for _, tt := range []struct{ name, source, report, logs, want string }{
+		{"new files", local, "report.json", "app.log", ""},
+		{"an old report", local, "old.json", "", ""},
+		{"beside a replica", replica, "replica.json", "", ""},
+		{"report over the backup", local, "backup.db", "", "report.path: would overwrite the backup"},
+		{"report over the backup, long way round", local, "folder/../backup.db", "", "report.path: would overwrite the backup"},
+		{"log over the backup", local, "", "./backup.db", "app.logs: would overwrite the backup"},
+		{"report over the config", local, "drill.yml", "", "would overwrite the config file"},
+		{"log over the Compose file", local, "", "docker-compose.yml", "would overwrite app.compose_file"},
+		{"log over the variables", local, "", "drill.env", "would overwrite app.env_file"},
+		{"log over the report", local, "out", "out", "must not be the same file"},
+		{"log over the default report", local, "", "recoverproof-report.json", "must not be the same file"},
+		{"report over another database", local, "live.db", "", "would overwrite a SQLite database"},
+		{"log over a folder", local, "", "folder", "is a folder"},
+		{"report in the replica", replica, "replica/ltx/report.json", "", "inside the Litestream replica"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if runtime.GOOS == "windows" && tt.source == replica {
+				t.Skip("Litestream does not run on Windows")
+			}
+			p := filepath.Join(dir, "drill.yml")
+			text := "drill: d\nsource: {type: sqlite, " + tt.source + "}\nreport: {path: \"" + tt.report + "\"}\n" +
+				"app:\n  compose_file: docker-compose.yml\n  services: [web]\n  env_file: drill.env\n  logs: \"" + tt.logs + "\"\n" +
+				"  database: /data/app.db\n  pages: [{name: h, service: web, port: 80, path: /}]\n"
+			if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := Load(p)
+			if tt.want == "" && err != nil || tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)) {
+				t.Errorf("got %v, want %q", err, tt.want)
+			}
+		})
+	}
+	t.Run("through a link", func(t *testing.T) {
+		if err := os.Symlink(filepath.Join(dir, "backup.db"), filepath.Join(dir, "link.db")); err != nil {
+			t.Skip(err)
+		}
+		p := filepath.Join(dir, "drill.yml")
+		if err := os.WriteFile(p, []byte("drill: d\nsource: {type: sqlite, path: link.db}\nreport: {path: backup.db}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(p); err == nil || !strings.Contains(err.Error(), "would overwrite the backup") {
+			t.Errorf("got %v", err)
+		}
+	})
 }

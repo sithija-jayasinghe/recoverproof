@@ -173,6 +173,20 @@ func TestReadRefuses(t *testing.T) {
 			}
 		})
 	}
+	// The app would see an empty folder and may well start with a new database.
+	hidden := func(tmpfs string) error {
+		_, err := Read([]byte(`{"name":"x","services":{"web":{"image":"a","tmpfs":["`+tmpfs+`"],"volumes":[{"type":"volume","source":"db","target":"/app"}]}}}`),
+			nil, Options{Services: []string{"web"}, Database: "/app/data/app.db"})
+		return err
+	}
+	if err := hidden("/app/data:size=1m"); err == nil || !strings.Contains(err.Error(), "hides app.database") {
+		t.Errorf("tmpfs over the database: got %v", err)
+	}
+	for _, elsewhere := range []string{"/tmp", "/app/dat", "/app/data/cache"} {
+		if err := hidden(elsewhere); err != nil {
+			t.Errorf("tmpfs at %s: %v", elsewhere, err)
+		}
+	}
 	for _, bad := range []string{"", "/", "data/app.db", "/data/../app.db", "/data/app.db/"} {
 		if _, err := Read([]byte(one("")), nil, Options{Services: []string{"web"}, Database: bad}); err == nil || !strings.Contains(err.Error(), "absolute path") {
 			t.Errorf("database %q: got %v", bad, err)

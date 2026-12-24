@@ -126,7 +126,9 @@ type Mount struct {
 }
 
 var (
-	partName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,40}$`)
+	// partName allows every name that Compose allows for a service, up to the
+	// longest that other services can look up.
+	partName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,62}$`)
 	hostName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$`)
 	envName  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 )
@@ -163,7 +165,7 @@ func (p *Project) Create(ctx context.Context, c Container) (string, error) {
 		"--no-healthcheck",
 		"--security-opt", "no-new-privileges",
 		"--cap-drop", "NET_RAW", "--cap-drop", "MKNOD",
-		"--pids-limit", "512", "--memory", "2g", "--cpus", "2",
+		"--pids-limit", "512", "--memory", "2g", "--cpus", p.engine.cpuLimit(),
 	)
 	if c.Locked {
 		c.User, c.ReadOnly = "65534:65534", true

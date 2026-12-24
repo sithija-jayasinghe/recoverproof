@@ -113,6 +113,26 @@ func TestDrillFailExitsOne(t *testing.T) {
 	}
 }
 
+// A report path that names the backup must not cost anyone their backup.
+func TestReportNeverReplacesTheBackup(t *testing.T) {
+	dir, cfg := setup(t, "  min_rows:\n    leads: 1\nreport:\n  path: app.db\n")
+	before, err := os.ReadFile(filepath.Join(dir, "app.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	if code := run(context.Background(), []string{"drill", "--config", cfg}, &out, &errOut); code != exitUsage {
+		t.Errorf("exit %d, want %d", code, exitUsage)
+	}
+	after, err := os.ReadFile(filepath.Join(dir, "app.db"))
+	if err != nil || !bytes.Equal(before, after) {
+		t.Errorf("the backup changed (%v)", err)
+	}
+	if !strings.Contains(errOut.String(), "would overwrite the backup") {
+		t.Errorf("unexpected stderr: %q", errOut.String())
+	}
+}
+
 func TestReportWriteFailureFailsRun(t *testing.T) {
 	// "report" starts at column 0, so it is a top-level key after checks.
 	_, cfg := setup(t, "  min_rows:\n    leads: 1\nreport:\n  path: missing-dir/report.json\n")

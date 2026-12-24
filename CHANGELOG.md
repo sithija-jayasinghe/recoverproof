@@ -7,6 +7,24 @@ change the config or report format.
 
 ## [Unreleased]
 
+### Fixed
+
+- The report or the app's log could replace the backup, if `report.path` or
+  `app.logs` named the same file by mistake. This is now refused before the
+  drill starts, and so is naming the config, the Compose or variables file,
+  another SQLite database, or a file in a `file://` replica.
+- A check, `app` or `notify` with nothing after it, such as `freshness:` on
+  its own, was ignored, and the drill passed without it. Every setting in
+  `checks`, `app` and `notify` now needs a value. A config with such a line
+  is refused until you fill it in or remove it.
+- App drills on a server with one processor, where Docker refused to make the
+  containers.
+- An app that runs as an ordinary user could not write to a mount in
+  `start_empty`.
+- A `tmpfs` that hides the restored database from the app is now refused.
+- `entrypoint: []` in a Compose file, and service names with capitals or dots
+  or of more than 41 characters.
+
 ## [0.3.0] - 2026-12-23
 
 App drills: start your app on the restored data and check that it works.

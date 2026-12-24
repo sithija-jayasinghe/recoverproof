@@ -74,10 +74,13 @@ const (
 // have its network. The caller removes the project, whatever happens here.
 func Start(ctx context.Context, e *docker.Engine, p *docker.Project, app *compose.App, db Database, within time.Duration) (*Running, error) {
 	run := &Running{Containers: map[string]string{}}
-	var health map[string][]string
-	var err error
-	if run.Images, health, err = images(ctx, e, app); err != nil {
+	found, health, err := images(ctx, e, app)
+	if err != nil {
 		return nil, err
+	}
+	run.Images = map[string]string{}
+	for name, image := range found {
+		run.Images[name] = image.ID
 	}
 	volumes, err := fillVolumes(ctx, p, app, db)
 	if err != nil {
@@ -87,7 +90,7 @@ func Start(ctx context.Context, e *docker.Engine, p *docker.Project, app *compos
 		c := docker.Container{
 			// The image by ID, so that it is the one that was looked up.
 			Name: s.Name, Aliases: s.Aliases, Image: run.Images[s.Name],
-			Entrypoint: s.Entrypoint, Command: s.Command, Env: s.Env,
+			Entrypoint: s.Entrypoint, Command: command(s, found[s.Name]), Env: s.Env,
 			User: s.User, WorkDir: s.WorkDir, Init: s.Init, ReadOnly: s.ReadOnly, Tmpfs: s.Tmpfs,
 		}
 		for _, m := range s.Mounts {
@@ -132,8 +135,8 @@ func CheckImages(ctx context.Context, e *docker.Engine, app *compose.App) error 
 }
 
 // images looks up each service's image and health check.
-func images(ctx context.Context, e *docker.Engine, app *compose.App) (ids map[string]string, health map[string][]string, err error) {
-	ids, health = map[string]string{}, map[string][]string{}
+func images(ctx context.Context, e *docker.Engine, app *compose.App) (found map[string]*docker.Image, health map[string][]string, err error) {
+	found, health = map[string]*docker.Image{}, map[string][]string{}
 	var errs []error
 	for _, s := range app.Services {
 		image, err := e.FindImage(ctx, s.Image)
@@ -141,12 +144,12 @@ func images(ctx context.Context, e *docker.Engine, app *compose.App) (ids map[st
 			errs = append(errs, fmt.Errorf("service %s: %w", s.Name, err))
 			continue
 		}
-		ids[s.Name] = image.ID
+		found[s.Name] = image
 		health[s.Name] = healthTest(s.Health, image.Health)
 	}
 	for _, s := range app.Services {
 		for _, d := range s.DependsOn {
-			if d.Condition == "service_healthy" && ids[d.Service] != "" && health[d.Service] == nil {
+			if d.Condition == "service_healthy" && found[d.Service] != nil && health[d.Service] == nil {
 				errs = append(errs, fmt.Errorf("service %s waits for %s to be healthy, but %s has no health check", s.Name, d.Service, d.Service))
 			}
 		}
@@ -154,7 +157,17 @@ func images(ctx context.Context, e *docker.Engine, app *compose.App) (ids map[st
 	if err := errors.Join(errs...); err != nil {
 		return nil, nil, err
 	}
-	return ids, health, nil
+	return found, health, nil
+}
+
+// command is what a service runs after its entrypoint, or nil for what the
+// image says. Compose reads "entrypoint: []" as the image's command without
+// the image's entrypoint; docker create would drop both.
+func command(s compose.Service, image *docker.Image) []string {
+	if s.Entrypoint != nil && len(s.Entrypoint) == 0 && len(s.Command) == 0 {
+		return image.Command
+	}
+	return s.Command
 }
 
 // healthTest is the check to run: the one in the Compose file, or else the
@@ -268,9 +281,9 @@ func (w *waiter) look(ctx context.Context, name string) (bool, error) {
 // fillVolumes makes the app's volumes and puts the database in its own. It
 // returns the volumes' full names.
 //
-// The database and its folder are open to every user in the container. An
-// app can run as any user, often one that is only known inside its image,
-// and the volume exists only in the drill.
+// The database, its folder and the empty volumes are open to every user in
+// the container. An app can run as any user, often one that is only known
+// inside its image, and the volumes exist only in the drill.
 func fillVolumes(ctx context.Context, p *docker.Project, app *compose.App, db Database) (map[string]string, error) {
 	volumes := map[string]string{}
 	for _, name := range append([]string{app.DatabaseVolume}, app.EmptyVolumes...) {
@@ -286,14 +299,19 @@ func fillVolumes(ctx context.Context, p *docker.Project, app *compose.App, db Da
 	if err != nil {
 		return nil, err
 	}
+	mounts := []docker.Mount{{Volume: volumes[app.DatabaseVolume], Target: "/volume"}}
+	var empty []string
+	for i, name := range app.EmptyVolumes {
+		empty = append(empty, fmt.Sprintf("empty%d", i))
+		mounts = append(mounts, docker.Mount{Volume: volumes[name], Target: "/" + empty[i]})
+	}
 	loader, err := p.Create(ctx, docker.Container{
-		Name: "recoverproof-loader", Image: image, Command: []string{"/never-run"},
-		Mounts: []docker.Mount{{Volume: volumes[app.DatabaseVolume], Target: "/volume"}},
+		Name: "recoverproof-loader", Image: image, Command: []string{"/never-run"}, Mounts: mounts,
 	})
 	if err != nil {
 		return nil, err
 	}
-	if err := copyDatabase(ctx, p, loader, app.DatabasePath, db); err != nil {
+	if err := copyDatabase(ctx, p, loader, empty, app.DatabasePath, db); err != nil {
 		return nil, err
 	}
 	return volumes, nil
@@ -308,8 +326,9 @@ func emptyImage() io.Reader {
 }
 
 // copyDatabase streams the database into the loader's volume, and fails if
-// it is no longer the file that the drill checked.
-func copyDatabase(ctx context.Context, p *docker.Project, loader, target string, db Database) error {
+// it is no longer the file that the drill checked. empty are the folders
+// where the loader has the volumes that stay empty.
+func copyDatabase(ctx context.Context, p *docker.Project, loader string, empty []string, target string, db Database) error {
 	f, err := os.Open(db.Path)
 	if err != nil {
 		return fmt.Errorf("cannot read the restored database: %w", err)
@@ -323,7 +342,7 @@ func copyDatabase(ctx context.Context, p *docker.Project, loader, target string,
 	hash := sha256.New()
 	written := make(chan error, 1)
 	go func() {
-		err := writeArchive(w, target, fi.Size(), io.TeeReader(f, hash))
+		err := writeArchive(w, empty, target, fi.Size(), io.TeeReader(f, hash))
 		_ = w.CloseWithError(err)
 		written <- err
 	}()
@@ -341,8 +360,13 @@ func copyDatabase(ctx context.Context, p *docker.Project, loader, target string,
 	return nil
 }
 
-func writeArchive(out io.Writer, target string, size int64, data io.Reader) error {
+func writeArchive(out io.Writer, empty []string, target string, size int64, data io.Reader) error {
 	w := tar.NewWriter(out)
+	for _, d := range empty {
+		if err := w.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: d + "/", Mode: 0o777}); err != nil {
+			return err
+		}
+	}
 	// Each folder down to the file, starting with the one the volume is
 	// mounted at. Docker would not change that one's mode if the archive were
 	// unpacked right into it, and SQLite needs to add files next to its own.
