@@ -300,6 +300,12 @@ func (a *App) mount(in map[string]service, byName map[string]Service, opt Option
 		if holds == nil {
 			continue
 		}
+		for _, t := range in[name].Tmpfs {
+			where, _, _ := strings.Cut(t, ":")
+			if where = path.Clean(where); len(where) >= len(path.Clean(holds.Target)) && (where == opt.Database || strings.HasPrefix(opt.Database, where+"/")) {
+				add("service %s: the tmpfs at %s hides app.database, so the app would not see the restored copy", name, clip(where))
+			}
+		}
 		rel := strings.TrimPrefix(strings.TrimPrefix(opt.Database, path.Clean(holds.Target)), "/")
 		switch {
 		case rel == "":
