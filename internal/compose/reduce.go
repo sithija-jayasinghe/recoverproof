@@ -187,15 +187,27 @@ func reduceService(svc *yaml.Node, chosen []string, env map[string]string) (*yam
 		}
 	}
 
-	need := map[string]bool{}
+	need, steers := map[string]bool{}, map[string]bool{}
 	scalars(small, func(text string) {
 		for _, name := range missing(text, env) {
 			need[name] = true
+		}
+		for _, r := range references(text) {
+			if _, set := env[r.name]; set && steersDocker(r.name) || setForDocker[r.name] {
+				steers[r.name] = true
+			}
 		}
 	})
 	for _, name := range passedOn(get(small, "environment")) {
 		if _, ok := env[name]; !ok {
 			need[name] = true
+		} else if setForDocker[name] {
+			steers[name] = true
+		}
+	}
+	for _, name := range sortedKeys(steers) {
+		if !need[name] {
+			problems = append(problems, fmt.Sprintf("uses the variable %s, which docker compose has its own meaning for; write the value out, or use another name", clip(name)))
 		}
 	}
 	names := make([]string, 0, len(need))
