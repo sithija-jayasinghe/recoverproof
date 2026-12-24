@@ -57,6 +57,24 @@ func unquote(v string) (string, bool) {
 // Compose would fill in an empty value and carry on.
 func missing(text string, env map[string]string) []string {
 	var out []string
+	for _, r := range references(text) {
+		if _, ok := env[r.name]; !ok && !r.optional {
+			out = append(out, r.name)
+		}
+	}
+	return out
+}
+
+// reference is one use of a variable.
+type reference struct {
+	name string
+	// optional is true when the text says what to do without the variable.
+	optional bool
+}
+
+// references finds the variables that Compose would fill in.
+func references(text string) []reference {
+	var out []reference
 	for i := 0; i < len(text); i++ {
 		if text[i] != '$' || i+1 == len(text) {
 			continue
@@ -78,8 +96,8 @@ func missing(text string, env map[string]string) []string {
 		// say what to do without the variable. ${NAME:?message} does not.
 		optional := braces && (strings.HasPrefix(text[i:], ":-") || strings.HasPrefix(text[i:], "-") ||
 			strings.HasPrefix(text[i:], ":+") || strings.HasPrefix(text[i:], "+"))
-		if _, ok := env[name]; !ok && !optional && name != "" {
-			out = append(out, name)
+		if name != "" {
+			out = append(out, reference{name, optional})
 		}
 		i--
 	}
