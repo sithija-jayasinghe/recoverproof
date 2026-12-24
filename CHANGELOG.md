@@ -7,12 +7,20 @@ change the config or report format.
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-24
+
+A fix for app drills, found by drilling five open-source apps from their own
+Compose files.
+
 ### Fixed
 
 - `app.env_file` refused every variable starting with `LD_`, `DOCKER_` or
   `COMPOSE_`, so apps with such settings, linkding for one, could not be
   drilled. The app now gets them. The docker program on your machine still
   does not.
+- A Compose file that needs the value of one that means something to Docker
+  filled in, such as `${DOCKER_TAG}`, is refused with the reason. So is
+  `${HOME:-/x}`, which was filled in with a folder of the drill's own.
 
 ## [0.3.1] - 2026-12-24
 
@@ -169,7 +177,8 @@ First release: recovery drills for SQLite backups.
   (http only for localhost), refuses redirects and pins downloads to the
   object's ETag.
 
-[Unreleased]: https://github.com/sithija-jayasinghe/recoverproof/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/sithija-jayasinghe/recoverproof/compare/v0.3.2...HEAD
+[0.3.2]: https://github.com/sithija-jayasinghe/recoverproof/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/sithija-jayasinghe/recoverproof/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/sithija-jayasinghe/recoverproof/compare/v0.2.2...v0.3.0
 [0.2.2]: https://github.com/sithija-jayasinghe/recoverproof/compare/v0.2.1...v0.2.2
