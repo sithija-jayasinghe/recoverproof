@@ -88,6 +88,23 @@ func (w world) load(t *testing.T, file string, services ...string) *compose.App 
 	return app
 }
 
+// loadWith is load with the user's start_empty list.
+func (w world) loadWith(t *testing.T, file string, startEmpty []string, services ...string) *compose.App {
+	t.Helper()
+	name := filepath.Join(t.TempDir(), "docker-compose.yml")
+	if err := os.WriteFile(name, []byte(file), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	app, err := compose.Load(context.Background(), w.engine, name, compose.Options{
+		Services: services, Database: "/app/data/db/notes.db", StartEmpty: startEmpty,
+		Env: map[string]string{"IMAGE": w.notes},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return app
+}
+
 func (w world) project(t *testing.T) *docker.Project {
 	t.Helper()
 	ctx := context.Background()
@@ -149,6 +166,28 @@ func TestStartRunsTheAppOnTheRestoredData(t *testing.T) {
 	// The app wrote to its copy when it started. The checked one is as it was.
 	if got := hashOf(t, db.Path); got != db.SHA256 {
 		t.Error("the app changed the checked database")
+	}
+}
+
+// The image runs as an ordinary user and does not have the folder, so nothing
+// but the drill can make it writable.
+func TestAnOrdinaryUserCanWriteToAnEmptyMount(t *testing.T) {
+	w := newWorld(t)
+	app := w.loadWith(t, `services:
+  web:
+    image: ${IMAGE}
+    command: [write, /app/cache/file]
+    volumes: ["files:/app/data", "./cache:/app/cache"]
+volumes: {files: }
+`, []string{"web:/app/cache"}, "web")
+	p := w.project(t)
+	run, err := Start(context.Background(), w.engine, p, app, restored(t), 20*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Second)
+	if err := run.StillUp(context.Background(), p); err != nil {
+		t.Errorf("the app could not write: %v", err)
 	}
 }
 
@@ -229,7 +268,7 @@ func TestHealthTest(t *testing.T) {
 
 func TestWriteArchive(t *testing.T) {
 	var b bytes.Buffer
-	if err := writeArchive(&b, "a/b/app.db", 4, strings.NewReader("data")); err != nil {
+	if err := writeArchive(&b, []string{"empty0"}, "a/b/app.db", 4, strings.NewReader("data")); err != nil {
 		t.Fatal(err)
 	}
 	var got []string
@@ -247,10 +286,10 @@ func TestWriteArchive(t *testing.T) {
 		}
 		got = append(got, h.Name)
 	}
-	if want := []string{"volume/", "volume/a/", "volume/a/b/", "volume/a/b/app.db"}; !slices.Equal(got, want) {
+	if want := []string{"empty0/", "volume/", "volume/a/", "volume/a/b/", "volume/a/b/app.db"}; !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q", got, want)
 	}
-	if err := writeArchive(io.Discard, "app.db", 3, strings.NewReader("longer")); err == nil {
+	if err := writeArchive(io.Discard, nil, "app.db", 3, strings.NewReader("longer")); err == nil {
 		t.Error("a database that grows while it is copied must fail")
 	}
 }

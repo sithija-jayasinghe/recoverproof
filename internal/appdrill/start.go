@@ -268,9 +268,9 @@ func (w *waiter) look(ctx context.Context, name string) (bool, error) {
 // fillVolumes makes the app's volumes and puts the database in its own. It
 // returns the volumes' full names.
 //
-// The database and its folder are open to every user in the container. An
-// app can run as any user, often one that is only known inside its image,
-// and the volume exists only in the drill.
+// The database, its folder and the empty volumes are open to every user in
+// the container. An app can run as any user, often one that is only known
+// inside its image, and the volumes exist only in the drill.
 func fillVolumes(ctx context.Context, p *docker.Project, app *compose.App, db Database) (map[string]string, error) {
 	volumes := map[string]string{}
 	for _, name := range append([]string{app.DatabaseVolume}, app.EmptyVolumes...) {
@@ -286,14 +286,19 @@ func fillVolumes(ctx context.Context, p *docker.Project, app *compose.App, db Da
 	if err != nil {
 		return nil, err
 	}
+	mounts := []docker.Mount{{Volume: volumes[app.DatabaseVolume], Target: "/volume"}}
+	var empty []string
+	for i, name := range app.EmptyVolumes {
+		empty = append(empty, fmt.Sprintf("empty%d", i))
+		mounts = append(mounts, docker.Mount{Volume: volumes[name], Target: "/" + empty[i]})
+	}
 	loader, err := p.Create(ctx, docker.Container{
-		Name: "recoverproof-loader", Image: image, Command: []string{"/never-run"},
-		Mounts: []docker.Mount{{Volume: volumes[app.DatabaseVolume], Target: "/volume"}},
+		Name: "recoverproof-loader", Image: image, Command: []string{"/never-run"}, Mounts: mounts,
 	})
 	if err != nil {
 		return nil, err
 	}
-	if err := copyDatabase(ctx, p, loader, app.DatabasePath, db); err != nil {
+	if err := copyDatabase(ctx, p, loader, empty, app.DatabasePath, db); err != nil {
 		return nil, err
 	}
 	return volumes, nil
@@ -308,8 +313,9 @@ func emptyImage() io.Reader {
 }
 
 // copyDatabase streams the database into the loader's volume, and fails if
-// it is no longer the file that the drill checked.
-func copyDatabase(ctx context.Context, p *docker.Project, loader, target string, db Database) error {
+// it is no longer the file that the drill checked. empty are the folders
+// where the loader has the volumes that stay empty.
+func copyDatabase(ctx context.Context, p *docker.Project, loader string, empty []string, target string, db Database) error {
 	f, err := os.Open(db.Path)
 	if err != nil {
 		return fmt.Errorf("cannot read the restored database: %w", err)
@@ -323,7 +329,7 @@ func copyDatabase(ctx context.Context, p *docker.Project, loader, target string,
 	hash := sha256.New()
 	written := make(chan error, 1)
 	go func() {
-		err := writeArchive(w, target, fi.Size(), io.TeeReader(f, hash))
+		err := writeArchive(w, empty, target, fi.Size(), io.TeeReader(f, hash))
 		_ = w.CloseWithError(err)
 		written <- err
 	}()
@@ -341,8 +347,13 @@ func copyDatabase(ctx context.Context, p *docker.Project, loader, target string,
 	return nil
 }
 
-func writeArchive(out io.Writer, target string, size int64, data io.Reader) error {
+func writeArchive(out io.Writer, empty []string, target string, size int64, data io.Reader) error {
 	w := tar.NewWriter(out)
+	for _, d := range empty {
+		if err := w.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: d + "/", Mode: 0o777}); err != nil {
+			return err
+		}
+	}
 	// Each folder down to the file, starting with the one the volume is
 	// mounted at. Docker would not change that one's mode if the archive were
 	// unpacked right into it, and SQLite needs to add files next to its own.

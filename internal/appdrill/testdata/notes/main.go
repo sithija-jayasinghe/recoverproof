@@ -5,6 +5,7 @@
 //	notes check URL  exit 0 if URL answers 200 (its health check)
 //	notes sleep      do nothing
 //	notes exit CODE
+//	notes write FILE write a file, then do nothing
 package main
 
 import (
@@ -34,6 +35,11 @@ func main() {
 			os.Exit(1)
 		}
 	case "sleep":
+		time.Sleep(time.Hour)
+	case "write":
+		if err := os.WriteFile(os.Args[2], []byte("x"), 0o600); err != nil {
+			log.Fatal(err)
+		}
 		time.Sleep(time.Hour)
 	case "exit":
 		code, _ := strconv.Atoi(os.Args[2])
