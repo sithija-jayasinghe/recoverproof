@@ -232,6 +232,7 @@ func TestCreateRefusesUnsafeInput(t *testing.T) {
 	for name, change := range map[string]func(*Container){
 		"name with a slash":      func(c *Container) { c.Name = "../web" },
 		"option as a name":       func(c *Container) { c.Name = "--privileged" },
+		"name too long to find":  func(c *Container) { c.Name = strings.Repeat("a", 64) },
 		"option as an image":     func(c *Container) { c.Image = "--privileged" },
 		"no image":               func(c *Container) { c.Image = "" },
 		"somebody else's volume": func(c *Container) { c.Mounts = []Mount{{Volume: "prod-data", Target: "/data"}} },

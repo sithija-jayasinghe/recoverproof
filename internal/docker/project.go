@@ -126,7 +126,9 @@ type Mount struct {
 }
 
 var (
-	partName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,40}$`)
+	// partName allows every name that Compose allows for a service, up to the
+	// longest that other services can look up.
+	partName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,62}$`)
 	hostName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$`)
 	envName  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 )

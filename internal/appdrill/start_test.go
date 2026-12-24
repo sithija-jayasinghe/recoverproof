@@ -235,6 +235,22 @@ func TestEmptyCommandIsLikeCompose(t *testing.T) {
 	}
 }
 
+// Compose allows capitals and dots in a service's name.
+func TestServiceNames(t *testing.T) {
+	w := newWorld(t)
+	for _, name := range []string{"Web", "web.api", "a-service-with-a-name-of-more-than-forty-characters"} {
+		app := w.loadWith(t, "services:\n  "+name+":\n    image: ${IMAGE}\n    environment: {DATABASE: /app/data/db/notes.db}\n    volumes: [\"files:/app/data\"]\n    healthcheck: {test: [CMD, /notes, check, \"http://127.0.0.1:8000/health\"]}\nvolumes: {files: }\n", nil, name)
+		p := w.project(t)
+		if _, err := Start(context.Background(), w.engine, p, app, restored(t), 20*time.Second); err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if out := dockertest.Run(t, "run", "--rm", "--network", p.ID, w.probe, "/probe", "reach", "http://"+name+":8000/notes/2"); !strings.Contains(out, "note: second") {
+			t.Errorf("%s: the app answered %s", name, out)
+		}
+	}
+}
+
 func TestStartFailsClearly(t *testing.T) {
 	w := newWorld(t)
 	// one is an app with one service, which has the given extra lines.
