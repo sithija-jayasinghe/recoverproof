@@ -74,10 +74,13 @@ const (
 // have its network. The caller removes the project, whatever happens here.
 func Start(ctx context.Context, e *docker.Engine, p *docker.Project, app *compose.App, db Database, within time.Duration) (*Running, error) {
 	run := &Running{Containers: map[string]string{}}
-	var health map[string][]string
-	var err error
-	if run.Images, health, err = images(ctx, e, app); err != nil {
+	found, health, err := images(ctx, e, app)
+	if err != nil {
 		return nil, err
+	}
+	run.Images = map[string]string{}
+	for name, image := range found {
+		run.Images[name] = image.ID
 	}
 	volumes, err := fillVolumes(ctx, p, app, db)
 	if err != nil {
@@ -87,7 +90,7 @@ func Start(ctx context.Context, e *docker.Engine, p *docker.Project, app *compos
 		c := docker.Container{
 			// The image by ID, so that it is the one that was looked up.
 			Name: s.Name, Aliases: s.Aliases, Image: run.Images[s.Name],
-			Entrypoint: s.Entrypoint, Command: s.Command, Env: s.Env,
+			Entrypoint: s.Entrypoint, Command: command(s, found[s.Name]), Env: s.Env,
 			User: s.User, WorkDir: s.WorkDir, Init: s.Init, ReadOnly: s.ReadOnly, Tmpfs: s.Tmpfs,
 		}
 		for _, m := range s.Mounts {
@@ -132,8 +135,8 @@ func CheckImages(ctx context.Context, e *docker.Engine, app *compose.App) error 
 }
 
 // images looks up each service's image and health check.
-func images(ctx context.Context, e *docker.Engine, app *compose.App) (ids map[string]string, health map[string][]string, err error) {
-	ids, health = map[string]string{}, map[string][]string{}
+func images(ctx context.Context, e *docker.Engine, app *compose.App) (found map[string]*docker.Image, health map[string][]string, err error) {
+	found, health = map[string]*docker.Image{}, map[string][]string{}
 	var errs []error
 	for _, s := range app.Services {
 		image, err := e.FindImage(ctx, s.Image)
@@ -141,12 +144,12 @@ func images(ctx context.Context, e *docker.Engine, app *compose.App) (ids map[st
 			errs = append(errs, fmt.Errorf("service %s: %w", s.Name, err))
 			continue
 		}
-		ids[s.Name] = image.ID
+		found[s.Name] = image
 		health[s.Name] = healthTest(s.Health, image.Health)
 	}
 	for _, s := range app.Services {
 		for _, d := range s.DependsOn {
-			if d.Condition == "service_healthy" && ids[d.Service] != "" && health[d.Service] == nil {
+			if d.Condition == "service_healthy" && found[d.Service] != nil && health[d.Service] == nil {
 				errs = append(errs, fmt.Errorf("service %s waits for %s to be healthy, but %s has no health check", s.Name, d.Service, d.Service))
 			}
 		}
@@ -154,7 +157,17 @@ func images(ctx context.Context, e *docker.Engine, app *compose.App) (ids map[st
 	if err := errors.Join(errs...); err != nil {
 		return nil, nil, err
 	}
-	return ids, health, nil
+	return found, health, nil
+}
+
+// command is what a service runs after its entrypoint, or nil for what the
+// image says. Compose reads "entrypoint: []" as the image's command without
+// the image's entrypoint; docker create would drop both.
+func command(s compose.Service, image *docker.Image) []string {
+	if s.Entrypoint != nil && len(s.Entrypoint) == 0 && len(s.Command) == 0 {
+		return image.Command
+	}
+	return s.Command
 }
 
 // healthTest is the check to run: the one in the Compose file, or else the

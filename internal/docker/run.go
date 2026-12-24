@@ -17,6 +17,8 @@ type Image struct {
 	ID string
 	// Health is the image's own health check, in Docker's form, or nil.
 	Health []string
+	// Command is what the image runs by default, after its entrypoint.
+	Command []string
 }
 
 // FindImage looks up an image without downloading it.
@@ -26,7 +28,10 @@ func (e *Engine) FindImage(ctx context.Context, name string) (*Image, error) {
 	}
 	var got []struct {
 		ID     string
-		Config struct{ Healthcheck struct{ Test []string } }
+		Config struct {
+			Cmd         []string
+			Healthcheck struct{ Test []string }
+		}
 	}
 	if err := e.runJSON(ctx, &got, "image", "inspect", name); err != nil {
 		if ctx.Err() != nil {
@@ -37,7 +42,7 @@ func (e *Engine) FindImage(ctx context.Context, name string) (*Image, error) {
 	if len(got) != 1 || got[0].ID == "" {
 		return nil, errors.New("docker did not describe the image")
 	}
-	return &Image{ID: got[0].ID, Health: got[0].Config.Healthcheck.Test}, nil
+	return &Image{ID: got[0].ID, Health: got[0].Config.Healthcheck.Test, Command: got[0].Config.Cmd}, nil
 }
 
 // ImportImage makes an image for the drill out of a tar archive, and returns

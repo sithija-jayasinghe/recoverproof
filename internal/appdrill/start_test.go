@@ -191,6 +191,50 @@ volumes: {files: }
 	}
 }
 
+// An empty command or entrypoint must mean what it means to Compose.
+func TestEmptyCommandIsLikeCompose(t *testing.T) {
+	w := newWorld(t)
+	for name, extra := range map[string]string{
+		"none":                 "",
+		"empty command":        "    command: []\n",
+		"empty command, text":  "    command: \"\"\n",
+		"empty entrypoint":     "    entrypoint: []\n",
+		"entrypoint only":      "    entrypoint: [/notes]\n",
+		"both, command empty":  "    entrypoint: [/notes, sleep]\n    command: []\n",
+		"entrypoint then args": "    entrypoint: [/notes]\n    command: [sleep]\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			file := "services:\n  web:\n    image: ${IMAGE}\n" + extra + "    volumes: [\"files:/app/data\"]\nvolumes: {files: }\n"
+			dir, project := t.TempDir(), dockertest.ID(t)
+			compose := filepath.Join(dir, "docker-compose.yml")
+			if err := os.WriteFile(compose, []byte(strings.ReplaceAll(file, "${IMAGE}", w.notes)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			args := []string{"compose", "--project-name", project, "--file", compose}
+			t.Cleanup(func() { dockertest.Run(t, append(args, "down", "--volumes")...) })
+			dockertest.Run(t, append(args, "create")...)
+			what := func(name string) string {
+				return dockertest.Run(t, "container", "inspect", "--format", "{{json .Path}} {{json .Args}}", name)
+			}
+			want := what(project + "-web-1")
+
+			app, p := w.loadWith(t, file, nil, "web"), w.project(t)
+			s := app.Services[0]
+			image, err := w.engine.FindImage(context.Background(), s.Image)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := p.Create(context.Background(), docker.Container{Name: "web", Image: s.Image, Entrypoint: s.Entrypoint, Command: command(s, image)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := what(got); got != want {
+				t.Errorf("the drill runs %s, compose runs %s", got, want)
+			}
+		})
+	}
+}
+
 func TestStartFailsClearly(t *testing.T) {
 	w := newWorld(t)
 	// one is an app with one service, which has the given extra lines.
