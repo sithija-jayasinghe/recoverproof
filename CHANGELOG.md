@@ -7,6 +7,11 @@ change the config or report format.
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-24
+
+Bug fixes. Please update: in every earlier version, a drill could replace the
+backup with its report if `report.path` named the same file.
+
 ### Fixed
 
 - The report or the app's log could replace the backup, if `report.path` or
@@ -157,7 +162,8 @@ First release: recovery drills for SQLite backups.
   (http only for localhost), refuses redirects and pins downloads to the
   object's ETag.
 
-[Unreleased]: https://github.com/sithija-jayasinghe/recoverproof/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/sithija-jayasinghe/recoverproof/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/sithija-jayasinghe/recoverproof/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/sithija-jayasinghe/recoverproof/compare/v0.2.2...v0.3.0
 [0.2.2]: https://github.com/sithija-jayasinghe/recoverproof/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/sithija-jayasinghe/recoverproof/compare/v0.2.0...v0.2.1
