@@ -96,8 +96,11 @@ func TestReadZipRefuses(t *testing.T) {
 	}
 	_, err := readBytes(t, bomb, roomy)
 	wantError(t, err, "more than 1048576 bytes")
+	_, err = readBytes(t, bomb, Limits{Bytes: 5000, Entries: 10})
+	wantError(t, err, "more than 5000 bytes")
+	// Its list of files is read all at once, before anything is counted.
 	_, err = readBytes(t, bomb, Limits{Bytes: 1000, Entries: 10})
-	wantError(t, err, "more than 1000 bytes")
+	wantError(t, err, "bytes, more than the limit of 1000")
 	_, err = readBytes(t, good, Limits{Bytes: 1000, Entries: 1})
 	wantError(t, err, "more than 1 files")
 }

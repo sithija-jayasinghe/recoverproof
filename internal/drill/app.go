@@ -70,6 +70,7 @@ func (d *run) prepareApp(ctx context.Context) *appRun {
 		}
 		a.app, err = compose.Load(ctx, a.engine, d.cfg.App.ComposeFile, compose.Options{
 			Services: d.cfg.App.Services, Env: env, Database: d.cfg.App.Database, StartEmpty: d.cfg.App.StartEmpty,
+			Restore: restorePlaces(d.cfg),
 		})
 		if err != nil {
 			return err
@@ -94,8 +95,9 @@ func readEnv(name string) (map[string]string, error) {
 	return compose.ParseEnv(data)
 }
 
-// execute starts the app on the restored database and checks its pages.
-func (a *appRun) execute(ctx context.Context, cp copyResult) {
+// execute starts the app on the restored database and files, and checks its
+// pages.
+func (a *appRun) execute(ctx context.Context, cp copyResult, fr *filesRun) {
 	d := a.d
 	steps := appSteps(d.cfg.App)
 	var prober *appdrill.Prober
@@ -129,10 +131,11 @@ func (a *appRun) execute(ctx context.Context, cp copyResult) {
 	if !d.stepNote("app.start", "app", func() (string, error) {
 		var err error
 		running, err = appdrill.Start(ctx, a.engine, a.project, a.app,
-			appdrill.Database{Path: cp.path, SHA256: cp.sha256}, nil, time.Duration(d.cfg.App.ReadyWithin))
+			appdrill.Database{Path: cp.path, SHA256: cp.sha256}, fr.sets(), time.Duration(d.cfg.App.ReadyWithin))
 		if err != nil {
 			return "", err
 		}
+		fr.given(running.Restored)
 		seconds := running.ReadyAfter.Seconds()
 		d.r.App.ReadySeconds, d.r.App.Images = &seconds, running.Images
 		return fmt.Sprintf("%d service(s) ready after %s", len(running.Containers), running.ReadyAfter.Round(time.Millisecond)), nil

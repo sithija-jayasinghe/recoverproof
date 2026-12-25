@@ -75,6 +75,63 @@ func TestLoadResolvesPathsAgainstConfigDir(t *testing.T) {
 	}
 }
 
+const filesAppYAML = "app: {compose_file: c.yml, services: [web], database: /d/a.db, pages: [{name: a, service: web, port: 80, path: /}]}\n"
+
+func filesYAML(entry string) string {
+	return "drill: d\nsource: {type: sqlite, path: x.db}\nfiles: [{" + entry + "}]\n"
+}
+
+func TestParseFiles(t *testing.T) {
+	c, err := Parse([]byte(filesYAML("name: a, path: m.zip, listed_by: SELECT 1, restore_to: 'web:/m'}, {name: b, s3: {region: auto, bucket: b, key: k}, min_files: 2, max_size: 1GB, max_files: 5, restore_to: 'web:/n'") + filesAppYAML))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := c.Files[0], c.Files[1]
+	if a.MaxSize != defaultMaxSize || a.MaxFiles != defaultMaxFiles || a.Location() != "m.zip" || a.RestoreTo != "web:/m" {
+		t.Errorf("got %+v", a)
+	}
+	if b.MaxSize != b.S3.MaxSize || b.MaxSize == defaultMaxSize || b.MaxFiles != 5 || b.MinFiles != 2 || b.Location() != "s3://b/k" {
+		t.Errorf("got %+v", b)
+	}
+}
+
+// What a drill writes must not end up in a files backup, or replace one.
+func TestLoadKeepsOutOfFilesBackups(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "media", "docs"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "media.zip"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	linked := os.Symlink(filepath.Join(dir, "media", "docs"), filepath.Join(dir, "link")) == nil
+	for _, tt := range []struct{ backup, report, logs, want string }{
+		{"media", "media-report.json", "app.log", ""},
+		{"media.zip", "report.json", "app.log", ""},
+		{"media", "media/report.json", "app.log", "report.path: is inside a backup"},
+		{"media", "report.json", "media/docs/app.log", "app.logs: is inside a backup"},
+		{"media", "link/report.json", "app.log", "report.path: is inside a backup"},
+		{"media.zip", "media.zip", "app.log", "report.path: would overwrite the backup (files[0].path)"},
+	} {
+		if strings.HasPrefix(tt.report, "link/") && !linked {
+			continue
+		}
+		p := filepath.Join(dir, "drill.yml")
+		text := filesYAML("name: m, path: "+tt.backup+", min_files: 1, restore_to: 'web:/m'") + "report: {path: " + tt.report + "}\n" +
+			strings.Replace(filesAppYAML, "app: {", "app: {logs: "+tt.logs+", ", 1)
+		if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		c, err := Load(p)
+		if tt.want == "" && err != nil || tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)) {
+			t.Errorf("%+v: got %v", tt, err)
+		}
+		if err == nil && c.Files[0].Path != filepath.Join(dir, tt.backup) {
+			t.Errorf("path is %s", c.Files[0].Path)
+		}
+	}
+}
+
 func TestParseRejects(t *testing.T) {
 	base := "drill: d\nsource: {type: sqlite, path: x.db}\n"
 	tests := []struct {
@@ -121,6 +178,22 @@ func TestParseRejects(t *testing.T) {
 		{"s3 http endpoint", "drill: d\nsource: {type: sqlite, s3: {endpoint: 'http://s3.example.com', region: auto, bucket: b, key: k}}\n", "must use https"},
 		{"s3 credentials in config", "drill: d\nsource: {type: sqlite, s3: {region: auto, bucket: b, key: k, secret_access_key: x}}\n", "field secret_access_key not found"},
 		{"s3 bad size", "drill: d\nsource: {type: sqlite, s3: {region: auto, bucket: b, key: k, max_size: lots}}\n", "invalid size"},
+		{"files without a name", filesYAML("path: m, min_files: 1"), "files[0].name: must be"},
+		{"files without a place", filesYAML("name: m, min_files: 1"), "files[0]: set either path"},
+		{"files in two places", filesYAML("name: m, path: m, s3: {region: auto, bucket: b, key: k}, min_files: 1"), "files[0]: set either path"},
+		{"files from a URL", filesYAML("name: m, path: 's3://b/m', min_files: 1"), "for S3 use the s3 block"},
+		{"files without a check", filesYAML("name: m, path: m"), "set listed_by"},
+		{"files with a blank query", filesYAML("name: m, path: m, listed_by: ' '"), "set listed_by"},
+		{"files with a negative count", filesYAML("name: m, path: m, listed_by: SELECT 1, min_files: -1"), "min_files: must not be negative"},
+		{"files with a negative size", filesYAML("name: m, path: m, min_files: 1, max_files: -1"), "max_files: must be more"},
+		{"files with a bad S3 place", filesYAML("name: m, s3: {bucket: b, key: k}, min_files: 1"), "files[0].s3.region: required"},
+		{"files with two limits", filesYAML("name: m, s3: {region: auto, bucket: b, key: k, max_size: 1GB}, min_files: 1"), "use files[0].max_size"},
+		{"files with a secret", filesYAML("name: m, s3: {region: auto, bucket: b, key: k, secret_access_key: x}, min_files: 1"), "field secret_access_key not found"},
+		{"files for no app", filesYAML("name: m, path: m, min_files: 1, restore_to: 'web:/m'"), "only for a drill with an app"},
+		{"files twice", filesYAML("name: m, path: m, min_files: 1}, {name: m, path: n, min_files: 1"), "used twice"},
+		{"files not given to the app", filesYAML("name: m, path: m, min_files: 1") + filesAppYAML, "files[0].restore_to: say where"},
+		{"files for another service", filesYAML("name: m, path: m, min_files: 1, restore_to: 'db:/m'") + filesAppYAML, "files[0].restore_to: say where"},
+		{"files without a path in the app", filesYAML("name: m, path: m, min_files: 1, restore_to: web") + filesAppYAML, "files[0].restore_to: say where"},
 		{"bad drill name", "drill: 'My Drill'\nsource: {type: sqlite, path: x.db}\n", "drill: must be"},
 		{"no checks", base + "checks: {integrity: false}\n", "no checks enabled"},
 		{"negative min rows", base + "checks: {min_rows: {t: -1}}\n", "must be 0 or more"},
@@ -311,6 +384,9 @@ func TestParseRejectsEmptySettings(t *testing.T) {
 		"sql":             {base + "checks:\n  sql: null\n", "checks.sql has no value"},
 		"foreign keys":    {base + "checks:\n  foreign_keys: ~\n", "checks.foreign_keys has no value"},
 		"rows of a table": {base + "checks:\n  min_rows:\n    leads:\n", "checks.min_rows.leads has no value"},
+		"files":           {base + "files:\n", "files has no value"},
+		"empty files":     {base + "files: []\n", "files is empty"},
+		"list of files":   {base + "files: [{name: m, path: m, min_files: 1, listed_by: }]\n", "files[0].listed_by has no value"},
 		"text of a page":  {app + "      contains:\n", "app.pages[0].contains has no value"},
 	} {
 		if _, err := Parse([]byte(tt.text)); err == nil || !strings.Contains(err.Error(), tt.want) {

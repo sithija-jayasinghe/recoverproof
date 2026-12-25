@@ -1,0 +1,42 @@
+# Paperless-ngx with SQLite: the database and every document.
+# Checked in December 2026 with Paperless-ngx's own docker-compose.sqlite.yml.
+# Paths are relative to this file. Run on Linux:
+#   recoverproof drill --config examples/paperless.yml
+#
+# Back up the database first, then the files:
+#   sqlite3 db.sqlite3 ".backup backup.db"
+#   tar -czf media.tar.gz -C /path/to/media .
+drill: paperless
+
+source:
+  type: sqlite
+  path: ./backup.db
+
+files:
+  - name: documents
+    # The content of the media folder: documents/originals and so on. Never the
+    # live folder or volume itself.
+    path: ./media.tar.gz
+    restore_to: "webserver:/usr/src/paperless/media"
+    # Every document must be there, unchanged. Older versions of Paperless-ngx
+    # stored MD5; leave out ", checksum" for those. Then a lost document is
+    # noticed, but a damaged one is not.
+    listed_by: >
+      SELECT 'documents/originals/' || filename, checksum FROM documents_document
+
+app:
+  compose_file: ./docker-compose.yml
+  services: [webserver, broker]
+  # One line is enough: PAPERLESS_SECRET_KEY=some-made-up-value
+  env_file: ./drill.env
+  database: /usr/src/paperless/data/db.sqlite3
+  start_empty:
+    - "broker:/data"
+    - "webserver:/usr/src/paperless/export"
+    - "webserver:/usr/src/paperless/consume"
+  ready_within: 3m
+  pages:
+    - name: login
+      service: webserver
+      port: 8000
+      path: /accounts/login/

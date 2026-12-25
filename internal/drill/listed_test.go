@@ -73,6 +73,7 @@ func TestCheckListedLikeRealApps(t *testing.T) {
 		{"document cut off", paperless, documents, map[string]string{"documents/originals/2026/secret bill.pdf": "bil", "documents/originals/0000002.txt": "note"}, "", "1 with another checksum"},
 		{"document changed, same size", paperless, documents, map[string]string{"documents/originals/2026/secret bill.pdf": "bull", "documents/originals/0000002.txt": "note"}, "", "1 with another checksum"},
 		{"assets", linkding, assets, map[string]string{"assets/secret.gz": "1234", "assets/b.gz": "12345"}, "2 listed file(s) found, with the right size", ""},
+		{"paths only", linkding, `SELECT 'assets/' || file FROM bookmarks_bookmarkasset WHERE status = 'complete'`, map[string]string{"assets/secret.gz": "changed", "assets/b.gz": ""}, "2 listed file(s) found, by name only", ""},
 		{"asset lost", linkding, assets, map[string]string{"assets/b.gz": "12345"}, "", "1 missing"},
 		{"asset cut off", linkding, assets, map[string]string{"assets/secret.gz": "12", "assets/b.gz": "12345"}, "", "1 of another size"},
 	} {

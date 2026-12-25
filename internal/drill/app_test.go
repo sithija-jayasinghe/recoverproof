@@ -137,6 +137,81 @@ func TestAppDrill(t *testing.T) {
 		t.Logf("start: %s; whole drill %.1fs", check(t, r, "app.start").Detail, r.DurationS)
 	})
 
+	// The files are in the folder of the database. One of the app's other
+	// mounts hides a part of it.
+	withFiles := strings.NewReplacer("GREETING:", "FILES: /app/data/uploads, GREETING:", `volumes: ["./data:/app/data"]`, `volumes: ["./data:/app/data", "cache:/app/data/cache"]`).
+		Replace(good) + "volumes: {cache: }\n"
+	filesApp := func(t *testing.T) *config.Config {
+		c := appConfig(t, notesDB(t), withFiles, env)
+		makeDB(t, c.Source.Path, "PRAGMA journal_mode=DELETE", "CREATE TABLE uploads (path TEXT, size INTEGER)", "INSERT INTO uploads VALUES ('uploads/s3cr3t-bill', 2)")
+		c.App.StartEmpty = []string{"web:/app/data/cache"}
+		c.App.Pages = append(c.App.Pages, config.Page{Name: "a file", Service: "web", Port: 8000, Path: "/files/s3cr3t-bill", Status: 200, Contains: "file: 42"})
+		c.Files = []config.Files{{
+			Name: "uploads", RestoreTo: "web:/app/data", MinFiles: 1, MaxSize: 1 << 20, MaxFiles: 100, ListedBy: "SELECT path, size FROM uploads",
+			Path: folder(t, map[string]string{"uploads/s3cr3t-bill": "42", "notes.db": "an old copy", "notes.db-wal": "x", "cache/old": "x"}),
+		}}
+		return c
+	}
+	t.Run("passes with files", func(t *testing.T) {
+		c := filesApp(t)
+		before := state(t, c.Files[0].Path)
+		r := run(t, context.Background(), c)
+		if !r.Passed() {
+			t.Fatalf("errors: %v", r.Errors)
+		}
+		if state(t, c.Files[0].Path) != before {
+			t.Error("the files backup changed")
+		}
+		f := r.Files[0]
+		if f.RestoredTo != "web:/app/data" || *f.FileCount != 4 || *f.LeftOutDatabase != 2 || *f.LeftOutHidden != 1 {
+			t.Errorf("unexpected evidence: %+v", f)
+		}
+		if got := check(t, r, "files.uploads.min_files").Detail; got != "1 file(s)" {
+			t.Errorf("only what the app gets counts: %s", got)
+		}
+	})
+	for _, tt := range []struct {
+		name, fails, want string
+		notRun            []string
+		change            func(*testing.T, *config.Config)
+	}{
+		{"lost file", "files.uploads.listed", "1 missing", nil, func(t *testing.T, c *config.Config) {
+			c.Files[0].Path = folder(t, map[string]string{"uploads/another": "42"})
+		}},
+		{"lost file, page only", "app.page.a file", "got status 404", nil, func(t *testing.T, c *config.Config) {
+			c.Files[0].Path, c.Files[0].ListedBy = folder(t, map[string]string{"uploads/another": "42"}), ""
+		}},
+		{"listed file is hidden", "files.uploads.listed", "1 missing", nil, func(_ *testing.T, c *config.Config) {
+			c.Files[0].ListedBy = "SELECT 'cache/old'"
+		}},
+		{"live folder", "precheck.files.uploads", "the live app uses", []string{"files.uploads.listed", "app.start", "data.integrity"}, func(t *testing.T, c *config.Config) {
+			c.Files[0].Path = filepath.Join(filepath.Dir(c.App.ComposeFile), "data")
+			if err := os.Mkdir(c.Files[0].Path, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"nowhere to put them", "precheck.app", "would lose the files", []string{"files.uploads.listed", "app.start"}, func(_ *testing.T, c *config.Config) {
+			c.Files[0].RestoreTo = "web:/app/other"
+		}},
+		{"files cannot be read", "restore.files.uploads", "holds no files", []string{"files.uploads.listed", "app.sealed", "app.start"}, func(t *testing.T, c *config.Config) {
+			c.Files[0].Path = t.TempDir()
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := filesApp(t)
+			tt.change(t, c)
+			r := run(t, context.Background(), c)
+			if got := check(t, r, tt.fails); r.Passed() || got.Status != report.Fail || !strings.Contains(got.Detail, tt.want) {
+				t.Errorf("%s = %s %q, want a failure with %q", tt.fails, got.Status, got.Detail, tt.want)
+			}
+			for _, name := range tt.notRun {
+				if got := check(t, r, name); got.Status != report.Fail || !strings.HasPrefix(got.Detail, "not run") {
+					t.Errorf("%s = %s %q, want not run", name, got.Status, got.Detail)
+				}
+			}
+		})
+	}
+
 	for _, tt := range []struct {
 		name, fails, want string
 		notRun            []string

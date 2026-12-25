@@ -1,0 +1,36 @@
+# linkding: the database and its assets, which are in the same folder.
+# Checked in December 2026 with linkding's own docker-compose.yml.
+# Paths are relative to this file. Run on Linux:
+#   recoverproof drill --config examples/linkding.yml
+#
+# linkding makes one zip with both. Take the database out of it first:
+#   unzip -o backup.zip db.sqlite3
+drill: linkding
+
+source:
+  type: sqlite
+  path: ./db.sqlite3
+
+files:
+  - name: assets
+    # The copy of the database in here is left out: the app gets the one that
+    # the drill has checked.
+    path: ./backup.zip
+    restore_to: "linkding:/etc/linkding/data"
+    # linkding stores no checksum, so a changed file of the same size is not
+    # noticed. A lost or cut-off one is.
+    listed_by: >
+      SELECT 'assets/' || file, file_size FROM bookmarks_bookmarkasset
+      WHERE status = 'complete'
+
+app:
+  compose_file: ./docker-compose.yml
+  services: [linkding]
+  # Made-up values for what the Compose file and .env need.
+  env_file: ./drill.env
+  database: /etc/linkding/data/db.sqlite3
+  pages:
+    - name: health
+      service: linkding
+      port: 9090
+      path: /health

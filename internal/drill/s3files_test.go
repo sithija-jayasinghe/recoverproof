@@ -15,6 +15,7 @@ import (
 
 	"github.com/sithija-jayasinghe/recoverproof/internal/config"
 	"github.com/sithija-jayasinghe/recoverproof/internal/files"
+	"github.com/sithija-jayasinghe/recoverproof/internal/s3"
 )
 
 var fileLimits = files.Limits{Bytes: 1 << 20, Entries: 100}
@@ -54,15 +55,24 @@ func filesSource(endpoint, key string) *config.S3Source {
 }
 
 // readFrom reads a files backup the way a drill will, into a new folder.
-func readFrom(t *testing.T, src *config.S3Source, env func(string) string, limits files.Limits) (*files.Set, s3Archive, string, error) {
+func readFrom(t *testing.T, src *config.S3Source, env func(string) string, limits files.Limits) (*files.Set, picked, string, error) {
 	t.Helper()
 	dir := t.TempDir()
 	c, err := newS3Client(src, env)
 	if err != nil {
-		return nil, s3Archive{}, dir, err
+		return nil, picked{}, dir, err
 	}
-	set, from, err := readS3Files(context.Background(), c, src, dir, limits)
-	return set, from, dir, err
+	obj, note, err := findObject(context.Background(), c, src)
+	if err != nil {
+		return nil, picked{}, dir, err
+	}
+	set, err := readS3Files(context.Background(), c, src, obj, dir, limits)
+	return set, picked{obj, note}, dir, err
+}
+
+type picked struct {
+	s3.Object
+	note string
 }
 
 func TestS3FilesAreRead(t *testing.T) {
@@ -87,7 +97,7 @@ func TestS3FilesAreRead(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if from.Key != tt.key || from.SHA256 != sum(string(tt.raw)) || from.Size != int64(len(tt.raw)) || from.ETag != etag(tt.raw) || strings.Contains(from.Note, "newest of 2") != tt.wantPicked {
+		if from.Key != tt.key || set.SHA256 != sum(string(tt.raw)) || from.Size != int64(len(tt.raw)) || from.ETag != etag(tt.raw) || strings.Contains(from.note, "newest of 2") != tt.wantPicked {
 			t.Errorf("unexpected archive: %+v", from)
 		}
 		if len(set.Files) != 1 || set.Files[0].Name != "a/bill" || set.Files[0].SHA256 != sum(tt.data) {

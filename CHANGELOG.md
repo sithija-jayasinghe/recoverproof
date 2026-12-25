@@ -7,6 +7,25 @@ change the config or report format.
 
 ## [Unreleased]
 
+### Added
+
+- `files`: restore an app's uploaded files together with its database, from a
+  folder, `.tar`, `.tar.gz` or `.zip`, on disk or in S3-compatible storage.
+  With `listed_by`, a query on the restored database, the drill fails if a file
+  that the database knows about is missing, or has another size or SHA-256.
+  With `app`, the app gets the files too. A folder that the live app uses is
+  refused as a backup.
+- The report has a `files` list with counts, sizes and hashes, never names.
+
+### Changed
+
+- `restore_time_target` and the restore time in the report include the files.
+
+### Fixed
+
+- `report.path` and `app.logs` could be inside a Litestream `file://` replica
+  if they led there through a link to a folder in it.
+
 ## [0.3.2] - 2026-12-24
 
 A fix for app drills, found by drilling five open-source apps from their own

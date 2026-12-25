@@ -7,9 +7,9 @@
 **Proof your app comes back.**
 
 Recoverproof runs recovery drills. It restores your backup into a private
-sandbox and checks that the data is intact, complete and recent. Then it can
-start your app on the restored data, in a network with no way out, and check
-that its pages work. Every drill writes an evidence report.
+sandbox and checks that the data is intact, complete and recent, and that no
+file the database knows about is missing. Then it can start your app on the
+restored data, in a network with no way out, and check that its pages work. Every drill writes an evidence report.
 
 > Status: **v0.3, early.** SQLite backups from a local file, S3-compatible
 > storage or a Litestream replica, with Slack and webhook notifications.
@@ -43,7 +43,7 @@ into a container and check it. Recoverproof aims to go past that:
 | Restore the database and run checks | ✓ | ✓ SQLite; Postgres and MySQL planned |
 | SQLite and Litestream as a first-class source | | ✓ |
 | Start your app's own containers and check its pages | | ✓ SQLite apps, on Linux |
-| Restore uploaded files and volumes too | | planned (v0.4) |
+| Restore uploaded files too, and compare them with the database | | ✓ from a folder or an archive |
 | Backup security checks (Object Lock, delete-denied, key off-server) | | planned (v0.5) |
 | A recovery runbook written from the last passing drill | | planned |
 
@@ -305,7 +305,7 @@ made itself. Your Compose file is checked field by field first:
 - **Refused, with the reason:** anything that gives the app rights on the
   machine or a way out, and any setting Recoverproof does not know.
 - **Every mount** must hold the database or be listed in `start_empty`, as
-  `SERVICE:/path`. Uploaded files are not restored yet (planned for v0.4).
+  `SERVICE:/path`, or get its files from a [files backup](#uploaded-files).
 
 **What it can't do yet:** apps that use Postgres or MySQL, apps that need the
 internet to start, `build:` without a ready-made image, `secrets`, `configs`
@@ -320,13 +320,88 @@ values from your files never appear.
 Running drills needs access to Docker, which amounts to full control of the
 machine. Treat the account that runs them accordingly.
 
+### Uploaded files
+
+A database can be perfect while every document it knows about is gone, and the
+app still starts and looks fine. Add `files` to a config to restore the files
+together with the database and compare the two:
+
+```yaml
+files:
+  - name: documents
+    path: /backups/media.tar.gz       # a folder, .tar, .tar.gz or .zip
+    # A path, then a size in bytes or a SHA-256 if the database has one.
+    listed_by: >
+      SELECT 'documents/originals/' || filename, checksum FROM documents_document
+    min_files: 100                    # set listed_by, min_files or both
+    max_size: 20GB                    # default 10GiB, for the archive and its content
+    max_files: 200000                 # default 1000000
+    restore_to: "webserver:/usr/src/paperless/media"  # only with app:
+```
+
+An archive can also be in S3-compatible storage. Use an `s3` block in place of
+`path`, with the same keys as [`source.s3`](#backups-in-s3-r2-b2-or-minio)
+except `max_size`.
+
+This works without `app` too, on Linux, macOS and Windows. The checks are:
+
+1. `precheck.files.<name>`: the backup is there. With `app`, it must not be a
+   folder that the live app uses: that would prove that the app has its files,
+   not that you have a backup. Without `app` a drill can't tell, so never name
+   the live folder yourself.
+2. `restore.files.<name>`: everything is read into the sandbox and hashed. A
+   damaged or cut-off archive, a link, a path that leaves the folder or a file
+   that changes while it is read fails the drill. Nothing is skipped.
+3. `files.<name>.min_files` and `files.<name>.listed`: there are enough files,
+   and each one the database lists is there, with the right size or SHA-256.
+   Files that the database does not list are fine.
+4. With `app`, the files go into the app's own copy at `restore_to`, which can
+   also be in the folder of its database. Add a page that shows a known file.
+   The app gets no old copy of its database from the files, and only files
+   that it can see count.
+
+Configs for real apps: [Paperless-ngx](examples/paperless.yml) and
+[linkding](examples/linkding.yml).
+
+**Back up the database first, then the files.** The other way round, files
+added in between are in the database but not in the backup, and the drill
+fails. That gap is real: a restore would lose them.
+
+**When `listed` fails on a good backup,** the query usually needs a change:
+
+- Paths must be as in the backup. Cut an absolute path with `substr()`.
+- A size must be a number: use `CAST(size AS INTEGER)`.
+- Only SHA-256 works, as text. Use `lower(hex(checksum))` if it is stored as a
+  BLOB. For MD5 or SHA-1, leave that column out and use the size if there is
+  one. Older Paperless-ngx versions stored MD5.
+- With a second column, a row where it is empty fails, and so does a row
+  without a path. Leave out rows that have no file with `WHERE`.
+- With only a path, a file has to be there but may be damaged. The report then
+  says "by name only".
+
+**Good to know**
+
+- The files are needed twice on disk while a drill runs: in the temp folder
+  and, with `app`, where Docker keeps its data.
+- They can hold secrets, such as an app's keys. They stay in the sandbox and
+  the closed network, and are removed with them.
+- In the app they are open to every user in the container. An app that insists
+  on strict permissions may not start.
+- Two files backups can go into the same folder of the app, but not if both
+  have the same file.
+- For restic, Borg or rclone, restore to a folder first and drill that folder.
+  The same goes for encrypted archives, and for a bucket with one object for
+  each uploaded file.
+
 ### The report
 
 A JSON report is written for every drill, passed or failed. Every field is
 always present; a value that does not apply is `null`. It holds the backup's
 location, size and SHA-256 (and ETag for S3), the RPO and RTO evidence, and
 each check with its result. For app drills, `app` has the Docker version, how
-long the app took to start and the ID of each image that ran.
+long the app took to start and the ID of each image that ran. `files` has the
+number of files in each files backup, their size, and how many the app did not
+get. File names are never in it.
 It never holds row data: text results of your queries are not shown.
 
 ### Notifications
@@ -392,7 +467,9 @@ typo can never turn into a check that silently does not run.
 - [x] Page checks (status, body contains, known record visible)
 
 **v0.4: the app's files**
-- [ ] Restore files and volumes alongside the database
+- [x] Restore files from a folder or an archive, on disk or in S3
+- [x] Compare them with what the database lists, by SHA-256 or size
+- [x] Give them to the app
 
 **v0.5: backup security checks**
 - [ ] Object Lock / versioning on, retention set on the newest object
