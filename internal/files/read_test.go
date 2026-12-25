@@ -75,11 +75,12 @@ func makeFolder(t testing.TB) (string, map[string]string) {
 func snapshot(t *testing.T, dir string) string {
 	t.Helper()
 	var b strings.Builder
-	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(dir, func(p string, _ fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		fi, err := d.Info()
+		// Not from the entry: Windows lists a folder's old time for a while.
+		fi, err := os.Lstat(p)
 		if err != nil {
 			return err
 		}

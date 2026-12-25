@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/sithija-jayasinghe/recoverproof/internal/config"
+	"github.com/sithija-jayasinghe/recoverproof/internal/files"
 
 	// Pure-Go SQLite driver. Only this file knows which driver is used.
 	"github.com/ncruces/go-sqlite3"
@@ -226,6 +227,43 @@ func singleValue(ctx context.Context, db *sql.DB, query string) (any, error) {
 		return nil, errors.New("query returned more than one row, expected one")
 	}
 	return v, rows.Err()
+}
+
+// checkListed compares a files backup with the files that query lists: a path
+// in the first column and, if there is a second one, a size or a SHA-256.
+func checkListed(ctx context.Context, db *sql.DB, query string, set *files.Set) (string, error) {
+	rows, err := db.QueryContext(ctx, query)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = rows.Close() }()
+	cols, err := rows.Columns()
+	if err != nil {
+		return "", err
+	}
+	if len(cols) != 1 && len(cols) != 2 {
+		return "", fmt.Errorf("query must return a path and, if known, a size or SHA-256; got %d columns", len(cols))
+	}
+	check := set.NewListCheck()
+	for rows.Next() {
+		var name, proof any
+		if len(cols) == 1 {
+			if err := rows.Scan(&name); err != nil {
+				return "", err
+			}
+			check.Row(name)
+			continue
+		}
+		if err := rows.Scan(&name, &proof); err != nil {
+			return "", err
+		}
+		check.RowWithProof(name, proof)
+	}
+	// An error here means that not every row was seen.
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	return check.Result()
 }
 
 // compareExpect checks a query result against the expected value. Text
