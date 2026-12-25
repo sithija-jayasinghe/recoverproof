@@ -98,6 +98,17 @@ func TestFindDoesNotPassTheEnvironmentOn(t *testing.T) {
 	}
 }
 
+func TestFindKnowsWhereDockerKeepsItsData(t *testing.T) {
+	program, _ := fakeDocker(t, localHost, goodServer, `{"OSType":"linux","NCPU":2,"DockerRootDir":"/mnt/docker"}`)
+	e, err := find(context.Background(), t.TempDir(), program, "linux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.DataDir != "/mnt/docker" {
+		t.Errorf("got %q", e.DataDir)
+	}
+}
+
 // Docker refuses "--cpus 2" on a server with one processor, and with it every
 // app drill there.
 func TestCPULimitFitsTheMachine(t *testing.T) {

@@ -26,6 +26,9 @@ type Engine struct {
 	// Version is the engine's version.
 	Version string
 
+	// DataDir is where the engine keeps the volumes of every live app.
+	DataDir string
+
 	program string
 	env     []string
 	// cpus is how many processors the engine has.
@@ -100,6 +103,7 @@ func find(ctx context.Context, dir, program, goos string) (*Engine, error) {
 		OperatingSystem string
 		SecurityOptions []string
 		NCPU            int
+		DockerRootDir   string
 	}
 	if err := e.runJSON(ctx, &info, "info", "--format", "{{json .}}"); err != nil {
 		return nil, fmt.Errorf("cannot read Docker's settings: %w", err)
@@ -112,7 +116,7 @@ func find(ctx context.Context, dir, program, goos string) (*Engine, error) {
 	case strings.Contains(strings.Join(info.SecurityOptions, " "), "rootless"):
 		return nil, errors.New("this Docker runs rootless, where the drill's isolation is not proven yet")
 	}
-	e.cpus = info.NCPU
+	e.cpus, e.DataDir = info.NCPU, info.DockerRootDir
 	return e, nil
 }
 

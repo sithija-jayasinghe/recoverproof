@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -24,6 +25,21 @@ type App struct {
 	DatabasePath   string
 	// EmptyVolumes start with nothing in them, because the user said so.
 	EmptyVolumes []string
+	// Restores says where the files of each entry in Options.Restore go.
+	Restores []Restore
+	// Live are the folders of this machine that the app itself uses. The
+	// drill never does.
+	Live []string
+}
+
+// Restore is a place for restored files.
+type Restore struct {
+	Volume string
+	// Path is a folder in the volume, or "" for all of it.
+	Path string
+	// Hidden are folders under Path where the service has another mount, so
+	// that it would not see files that are restored there.
+	Hidden []string
 }
 
 // Service is one container of the app.
@@ -83,11 +99,13 @@ type Options struct {
 	// StartEmpty lists mounts whose data the app can do without, such as a
 	// cache, as SERVICE:/path.
 	StartEmpty []string
+	// Restore lists where files are restored to, as SERVICE:/path.
+	Restore []string
 }
 
 // Normalizer runs "docker compose config" on a file and returns the JSON.
 type Normalizer interface {
-	ComposeConfig(ctx context.Context, file []byte, env map[string]string) ([]byte, error)
+	ComposeConfig(ctx context.Context, folder string, file []byte, env map[string]string) ([]byte, error)
 }
 
 // maxFile is far more than any Compose file needs.
@@ -110,7 +128,11 @@ func Load(ctx context.Context, n Normalizer, name string, opt Options) (*App, er
 	if err != nil {
 		return nil, err
 	}
-	out, err := n.ComposeConfig(ctx, small.YAML, forDocker(opt.Env))
+	folder, err := filepath.Abs(filepath.Dir(name))
+	if err != nil {
+		return nil, errors.New("cannot find the folder of the Compose file (app.compose_file)")
+	}
+	out, err := n.ComposeConfig(ctx, folder, small.YAML, forDocker(opt.Env))
 	if err != nil {
 		return nil, err
 	}
@@ -277,7 +299,8 @@ func (h *healthcheck) read() (*Health, error) {
 
 // mount decides what goes at each of the app's mounts. The user's own
 // folders and volumes are never used: a mount is the one with the database,
-// one the user said can start empty, or a reason to refuse the app.
+// one that files are restored to, one the user said can start empty, or a
+// reason to refuse the app.
 func (a *App) mount(in map[string]service, byName map[string]Service, opt Options) error {
 	var errs []error
 	add := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
@@ -326,6 +349,26 @@ func (a *App) mount(in map[string]service, byName map[string]Service, opt Option
 		add("app.database (%s) is a different mount in different services", clip(opt.Database))
 	}
 
+	restored := map[string]bool{} // by id
+	restoreIDs := []string{}      // for each entry in opt.Restore
+	restores := []Restore{}       // the same, still without the volume
+	for _, to := range opt.Restore {
+		service, target, _ := strings.Cut(to, ":")
+		if !slices.Contains(opt.Services, service) || !cleanPath(target) {
+			add("restore_to: %s is not a place in one of the chosen services (write it as SERVICE:/path)", clip(to))
+			continue
+		}
+		v, hidden := place(in[service], target)
+		if v == nil {
+			add("restore_to: %s is not on a volume or folder that is mounted there, so the app would lose the files", clip(to))
+			continue
+		}
+		key := id(service, *v)
+		restored[key] = true
+		restoreIDs = append(restoreIDs, key)
+		restores = append(restores, Restore{Path: strings.TrimPrefix(strings.TrimPrefix(target, path.Clean(v.Target)), "/"), Hidden: hidden})
+	}
+
 	emptyUsed := map[string]bool{}
 	names := map[string]string{} // id to the drill's name for the volume
 	volumeFor := func(key string) string {
@@ -342,6 +385,9 @@ func (a *App) mount(in map[string]service, byName map[string]Service, opt Option
 			rel, isDatabase := database[key]
 			wanted := slices.Contains(opt.StartEmpty, name+":"+target)
 			emptyUsed[name+":"+target] = true
+			if v.Type == "bind" && !slices.Contains(a.Live, v.Source) {
+				a.Live = append(a.Live, v.Source)
+			}
 			switch {
 			case !cleanPath(target):
 				add("service %s: a mount has no usable path in the container", name)
@@ -354,6 +400,10 @@ func (a *App) mount(in map[string]service, byName map[string]Service, opt Option
 				s.Mounts = append(s.Mounts, Mount{a.DatabaseVolume, target, v.ReadOnly})
 			case v.Type == "tmpfs":
 				s.Tmpfs = append(s.Tmpfs, target)
+			case restored[key] && wanted:
+				add("service %s: files are restored to %s, so it cannot start empty", name, clip(target))
+			case restored[key]:
+				s.Mounts = append(s.Mounts, Mount{volumeFor(key), target, v.ReadOnly})
 			case wanted && (v.Type == "volume" || v.Type == "bind"):
 				volume := volumeFor(key)
 				if !slices.Contains(a.EmptyVolumes, volume) {
@@ -371,7 +421,38 @@ func (a *App) mount(in map[string]service, byName map[string]Service, opt Option
 			add("app.start_empty: %s is not a mount of the chosen services (write it as SERVICE:/path)", clip(m))
 		}
 	}
+	for i, key := range restoreIDs {
+		restores[i].Volume = volumeFor(key)
+		a.Restores = append(a.Restores, restores[i])
+	}
 	return errors.Join(errs...)
+}
+
+// place finds the mount of a service that target is on: of all that hold it,
+// the innermost one is what the app sees. It is nil if there is none that
+// keeps files. hidden are the service's other mounts below target.
+func place(s service, target string) (on *volume, hidden []string) {
+	mounts := slices.Clone(s.Volumes)
+	for _, t := range s.Tmpfs {
+		where, _, _ := strings.Cut(t, ":")
+		mounts = append(mounts, volume{Type: "tmpfs", Target: where})
+	}
+	for _, v := range mounts {
+		at := path.Clean(v.Target)
+		switch {
+		case at == target || strings.HasPrefix(target, at+"/"):
+			if on == nil || len(at) > len(path.Clean(on.Target)) {
+				on = &v
+			}
+		case strings.HasPrefix(at, target+"/"):
+			hidden = append(hidden, strings.TrimPrefix(at, target+"/"))
+		}
+	}
+	if on != nil && on.Type != "volume" && on.Type != "bind" {
+		return nil, nil
+	}
+	sort.Strings(hidden)
+	return on, hidden
 }
 
 // order puts every service after the ones it depends on, and otherwise

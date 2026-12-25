@@ -129,7 +129,7 @@ func (a *appRun) execute(ctx context.Context, cp copyResult) {
 	if !d.stepNote("app.start", "app", func() (string, error) {
 		var err error
 		running, err = appdrill.Start(ctx, a.engine, a.project, a.app,
-			appdrill.Database{Path: cp.path, SHA256: cp.sha256}, time.Duration(d.cfg.App.ReadyWithin))
+			appdrill.Database{Path: cp.path, SHA256: cp.sha256}, nil, time.Duration(d.cfg.App.ReadyWithin))
 		if err != nil {
 			return "", err
 		}

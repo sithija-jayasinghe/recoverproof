@@ -104,7 +104,7 @@ volumes: {files: }
 	if err := b.Sealed(ctx); err != nil {
 		t.Fatal(err)
 	}
-	run, err := Start(ctx, w.engine, p, app, restored(t), time.Minute)
+	run, err := Start(ctx, w.engine, p, app, restored(t), nil, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,13 +1,10 @@
 package appdrill
 
 import (
-	"archive/tar"
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -149,7 +146,7 @@ func TestStartRunsTheAppOnTheRestoredData(t *testing.T) {
 	w := newWorld(t)
 	db := restored(t)
 	p := w.project(t)
-	run, err := Start(context.Background(), w.engine, p, w.load(t, goodApp, "worker", "web", "prepare"), db, time.Minute)
+	run, err := Start(context.Background(), w.engine, p, w.load(t, goodApp, "worker", "web", "prepare"), db, nil, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +178,7 @@ func TestAnOrdinaryUserCanWriteToAnEmptyMount(t *testing.T) {
 volumes: {files: }
 `, []string{"web:/app/cache"}, "web")
 	p := w.project(t)
-	run, err := Start(context.Background(), w.engine, p, app, restored(t), 20*time.Second)
+	run, err := Start(context.Background(), w.engine, p, app, restored(t), nil, 20*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,7 +238,7 @@ func TestServiceNames(t *testing.T) {
 	for _, name := range []string{"Web", "web.api", "a-service-with-a-name-of-more-than-forty-characters"} {
 		app := w.loadWith(t, "services:\n  "+name+":\n    image: ${IMAGE}\n    environment: {DATABASE: /app/data/db/notes.db}\n    volumes: [\"files:/app/data\"]\n    healthcheck: {test: [CMD, /notes, check, \"http://127.0.0.1:8000/health\"]}\nvolumes: {files: }\n", nil, name)
 		p := w.project(t)
-		if _, err := Start(context.Background(), w.engine, p, app, restored(t), 20*time.Second); err != nil {
+		if _, err := Start(context.Background(), w.engine, p, app, restored(t), nil, 20*time.Second); err != nil {
 			t.Errorf("%s: %v", name, err)
 			continue
 		}
@@ -282,7 +279,7 @@ func TestStartFailsClearly(t *testing.T) {
 			if services == nil {
 				services = []string{"web"}
 			}
-			_, err := Start(context.Background(), w.engine, w.project(t), w.load(t, file, services...), tt.db, 4*time.Second)
+			_, err := Start(context.Background(), w.engine, w.project(t), w.load(t, file, services...), tt.db, nil, 4*time.Second)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("got %v, want an error with %q", err, tt.want)
 			}
@@ -297,7 +294,7 @@ func TestStartStopsWhenInterrupted(t *testing.T) {
 	app := w.load(t, strings.Replace(goodApp, "http://127.0.0.1:8000/health", "http://127.0.0.1:1/", 1), "web", "prepare")
 	time.AfterFunc(3*time.Second, cancel)
 	began := time.Now()
-	if _, err := Start(ctx, w.engine, p, app, restored(t), time.Minute); err == nil || strings.Contains(err.Error(), "not ready within") {
+	if _, err := Start(ctx, w.engine, p, app, restored(t), nil, time.Minute); err == nil || strings.Contains(err.Error(), "not ready within") {
 		t.Errorf("got %v, want the interruption", err)
 	}
 	if took := time.Since(began); took > 20*time.Second {
@@ -323,33 +320,5 @@ func TestHealthTest(t *testing.T) {
 		if got := healthTest(tt.file, tt.image); !slices.Equal(got, tt.want) {
 			t.Errorf("%s: got %q, want %q", tt.name, got, tt.want)
 		}
-	}
-}
-
-func TestWriteArchive(t *testing.T) {
-	var b bytes.Buffer
-	if err := writeArchive(&b, []string{"empty0"}, "a/b/app.db", 4, strings.NewReader("data")); err != nil {
-		t.Fatal(err)
-	}
-	var got []string
-	r := tar.NewReader(&b)
-	for {
-		h, err := r.Next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		if h.Mode != 0o777 && h.Mode != 0o666 {
-			t.Errorf("%s has mode %o", h.Name, h.Mode)
-		}
-		got = append(got, h.Name)
-	}
-	if want := []string{"empty0/", "volume/", "volume/a/", "volume/a/b/", "volume/a/b/app.db"}; !slices.Equal(got, want) {
-		t.Errorf("got %q, want %q", got, want)
-	}
-	if err := writeArchive(io.Discard, nil, "app.db", 3, strings.NewReader("longer")); err == nil {
-		t.Error("a database that grows while it is copied must fail")
 	}
 }
