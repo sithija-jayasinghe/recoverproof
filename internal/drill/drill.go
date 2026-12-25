@@ -6,7 +6,11 @@
 //  2. copies it into a private sandbox directory, hashing it on the way, and
 //     opens the copy (the original is never opened by SQLite),
 //  3. runs the configured checks on the copy,
-//  4. removes the sandbox.
+//  4. starts the app on a copy of its own, if the config has one,
+//  5. removes the sandbox.
+//
+// Files that belong to the database are restored with it, compared with what
+// it lists, and given to the app.
 //
 // Every configured check appears in the report. When an earlier step fails,
 // the checks that could not run are recorded as failures, never skipped.
@@ -65,6 +69,9 @@ func Run(ctx context.Context, cfg *config.Config, opt Options) *report.Report {
 	if cfg.Source.Litestream != nil {
 		r.Source.Path = cfg.Source.Litestream.URL
 	}
+	for _, f := range cfg.Files {
+		r.Files = append(r.Files, report.Files{Name: f.Name, Path: f.Location()})
+	}
 	setTargets(r, cfg)
 
 	d := &run{cfg: cfg, opt: opt, r: r}
@@ -102,7 +109,12 @@ func (d *run) execute(ctx context.Context) {
 		app = d.prepareApp(ctx)
 		defer app.close()
 	}
-	if fetch == nil || app != nil && !app.usable {
+	var fr *filesRun
+	filesOK := true
+	if fetch != nil {
+		fr, filesOK = d.prepareFiles(ctx, app)
+	}
+	if fetch == nil || app != nil && !app.usable || !filesOK {
 		d.notRun("a precheck failed")
 		return
 	}
@@ -137,6 +149,7 @@ func (d *run) execute(ctx context.Context) {
 		return
 	}
 	defer func() { _ = db.Close() }()
+	filesOK = fr.restore(ctx, dir)
 	restoreTime := d.opt.Now().Sub(restoreStart)
 	d.r.Recovery.RestoreSeconds = restoreTime.Seconds()
 
@@ -180,11 +193,18 @@ func (d *run) execute(ctx context.Context) {
 		})
 	}
 
+	fr.check(ctx, db, app)
+
 	// 4. The app, on its own copy.
-	if app != nil {
-		_ = db.Close()
-		app.execute(ctx, cp)
+	if app == nil {
+		return
 	}
+	if !filesOK {
+		d.appNotRun(appSteps(d.cfg.App), "a files backup could not be restored")
+		return
+	}
+	_ = db.Close()
+	app.execute(ctx, cp, fr)
 }
 
 // prepareLocal prechecks a local backup file and returns how to copy it.
@@ -297,6 +317,9 @@ func (d *run) notRun(why string) {
 	}
 	for _, a := range ch.SQL {
 		d.fail("data.sql."+a.Name, "data", detail)
+	}
+	for i := range d.cfg.Files {
+		d.filesNotRun(&d.cfg.Files[i], why)
 	}
 	if d.cfg.App != nil {
 		d.appNotRun(appSteps(d.cfg.App), why)

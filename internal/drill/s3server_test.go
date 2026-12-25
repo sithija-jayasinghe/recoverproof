@@ -140,7 +140,7 @@ func TestFilesFromARealS3Server(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if from.Key != key || from.SHA256 != sum(string(good)) || from.LastModified.IsZero() || len(set.Files) != 1 || set.Files[0].SHA256 != sum(string(big)) {
+		if from.Key != key || set.SHA256 != sum(string(good)) || from.LastModified.IsZero() || len(set.Files) != 1 || set.Files[0].SHA256 != sum(string(big)) {
 			t.Errorf("got %+v and %d files", from, len(set.Files))
 		}
 	}

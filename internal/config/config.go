@@ -37,6 +37,38 @@ type Config struct {
 	Report  Report   `yaml:"report"`
 	Notify  *Notify  `yaml:"notify"`
 	App     *App     `yaml:"app"`
+	// Files cannot be set yet.
+	Files []Files `yaml:"-"`
+}
+
+// Files is a backup of the files that belong to the database, such as
+// uploads: a folder or an archive, here or in S3-compatible storage.
+type Files struct {
+	// Name is for the report.
+	Name string `yaml:"name"`
+	// Path is a folder, or a .tar, .tar.gz or .zip file.
+	Path string `yaml:"path"`
+	// S3 is an archive in S3-compatible storage.
+	S3 *S3Source `yaml:"s3"`
+	// RestoreTo is where the app expects the files, as SERVICE:/path.
+	RestoreTo string `yaml:"restore_to"`
+	// MinFiles is the fewest files there must be.
+	MinFiles int64 `yaml:"min_files"`
+	// ListedBy is a query for the files that the database knows about: a
+	// path and, if there is a second column, a size or SHA-256.
+	ListedBy string `yaml:"listed_by"`
+	// MaxSize is the most that an archive, and all files together, may
+	// hold. MaxFiles is how many files and folders there may be.
+	MaxSize  Size `yaml:"max_size"`
+	MaxFiles int  `yaml:"max_files"`
+}
+
+// Location is the backup's address for reports.
+func (f Files) Location() string {
+	if f.S3 != nil {
+		return f.S3.Location()
+	}
+	return f.Path
 }
 
 // App starts the user's app on the restored data and checks that it works.

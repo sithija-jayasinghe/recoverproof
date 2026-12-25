@@ -80,21 +80,18 @@ func (l *layout) addSet(set *files.Set, r compose.Restore, root, database string
 	var out Restored
 	top := path.Join(root, r.Path)
 	l.folder(top)
-	hidden := func(name string) bool {
-		return slices.ContainsFunc(r.Hidden, func(h string) bool { return name == h || strings.HasPrefix(name, h+"/") })
-	}
 	for _, name := range set.Folders {
-		if !hidden(name) {
+		if !hidden(r, name) {
 			l.folder(path.Join(top, name))
 		}
 	}
 	for _, f := range set.Files {
 		name := path.Join(top, f.Name)
 		switch {
-		case hidden(f.Name):
+		case hidden(r, f.Name):
 			out.Hidden++
 			continue
-		case slices.ContainsFunc(databaseFiles, func(end string) bool { return name == database+end }):
+		case oldDatabase(name, database):
 			out.OldDatabase++
 			continue
 		}
@@ -108,6 +105,30 @@ func (l *layout) addSet(set *files.Set, r compose.Restore, root, database string
 		return out, errors.New("a files backup has nothing for the app but an old database or files it would not see")
 	}
 	return out, nil
+}
+
+// hidden reports whether another mount is where r would put a file.
+func hidden(r compose.Restore, name string) bool {
+	return slices.ContainsFunc(r.Hidden, func(h string) bool { return name == h || strings.HasPrefix(name, h+"/") })
+}
+
+func oldDatabase(name, database string) bool {
+	return slices.ContainsFunc(databaseFiles, func(end string) bool { return name == database+end })
+}
+
+// Given is set without the files that the app does not get at r, so that
+// nothing is said to be there that the app cannot see.
+func Given(set *files.Set, app *compose.App, r compose.Restore) *files.Set {
+	out := *set
+	out.Files, out.Bytes = nil, 0
+	for _, f := range set.Files {
+		if hidden(r, f.Name) || r.Volume == app.DatabaseVolume && oldDatabase(path.Join(r.Path, f.Name), app.DatabasePath) {
+			continue
+		}
+		out.Files = append(out.Files, f)
+		out.Bytes += f.Size
+	}
+	return &out
 }
 
 // check fails if something is both a file and a folder.

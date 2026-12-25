@@ -32,7 +32,8 @@ const TimeFormat = "2006-01-02 15:04:05 UTC"
 type Check struct {
 	// Name identifies the check, for example "data.integrity".
 	Name string `json:"name"`
-	// Stage groups checks: "precheck", "restore" or "data".
+	// Stage groups checks: "precheck", "restore", "data", "files",
+	// "app" or "cleanup".
 	Stage  string `json:"stage"`
 	Status Status `json:"status"`
 	// Detail says what was found, or why the check failed. It never holds
@@ -95,6 +96,27 @@ type App struct {
 	Images map[string]string `json:"images"`
 }
 
+// Files describes a files backup. It has counts and never a file's name,
+// which can be personal data. What is not known is null or empty.
+type Files struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
+	// SizeBytes, SHA256 and ModifiedAt are of the archive. A folder has none.
+	SizeBytes  *int64 `json:"size_bytes"`
+	SHA256     string `json:"sha256"`
+	ModifiedAt string `json:"modified_at"`
+	ETag       string `json:"etag"`
+	// FileCount and FileBytes are what the backup holds.
+	FileCount *int   `json:"file_count"`
+	FileBytes *int64 `json:"file_bytes"`
+	// RestoredTo is where the app got them, as SERVICE:/path, or empty.
+	RestoredTo string `json:"restored_to"`
+	// LeftOutDatabase and LeftOutHidden count what the app did not get: old
+	// copies of its database, and files where it has another mount.
+	LeftOutDatabase *int `json:"left_out_database"`
+	LeftOutHidden   *int `json:"left_out_hidden"`
+}
+
 // Report is the evidence record for one drill run.
 type Report struct {
 	Tool       string   `json:"tool"`
@@ -109,7 +131,10 @@ type Report struct {
 	Recovery   Recovery `json:"recovery"`
 	// App is about the app that was started, or null when the config has no
 	// app.
-	App    *App    `json:"app"`
+	App *App `json:"app"`
+	// Files are the files backups that were tested with the database, empty
+	// when the config has none.
+	Files  []Files `json:"files"`
 	Checks []Check `json:"checks"`
 	// Errors lists every failed check as "name: detail", so a failure can be
 	// read without scanning all checks.
@@ -131,6 +156,7 @@ func New(drill, trigger, version string, now time.Time) *Report {
 		Trigger:       trigger,
 		StartedAt:     now.Format(TimeFormat),
 		Status:        Fail,
+		Files:         []Files{},
 		Checks:        []Check{},
 		Errors:        []string{},
 		Notifications: []Notification{},

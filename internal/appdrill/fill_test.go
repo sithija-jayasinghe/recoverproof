@@ -111,6 +111,26 @@ func TestLayout(t *testing.T) {
 	}
 }
 
+func TestGiven(t *testing.T) {
+	set := readSet(t, map[string]string{"app.db": "old", "app.db-wal": "old", "logs/a": "x", "docs/a": "kept"})
+	app := &compose.App{DatabaseVolume: "data0", DatabasePath: "db/app.db"}
+	for _, tt := range []struct {
+		at   compose.Restore
+		want int
+	}{
+		{compose.Restore{Volume: "data0", Path: "db", Hidden: []string{"logs"}}, 1},
+		{compose.Restore{Volume: "data0"}, 4},
+		{compose.Restore{Volume: "data1", Path: "db"}, 4},
+	} {
+		if got := Given(set, app, tt.at); len(got.Files) != tt.want || tt.want == 1 && (got.Files[0].Name != "docs/a" || got.Bytes != 4) {
+			t.Errorf("%+v: got %+v", tt.at, got)
+		}
+	}
+	if len(set.Files) != 4 {
+		t.Error("the backup itself must stay as it is")
+	}
+}
+
 func TestTwoBackupsInOneFolder(t *testing.T) {
 	l := newLayout()
 	for _, name := range []string{"a/one", "a/two"} {
