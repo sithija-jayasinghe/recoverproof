@@ -28,7 +28,7 @@ func wantShop() *App {
 		"TAG": "1.4", "SMTP_HOST": "nowhere",
 	}
 	return &App{
-		DatabaseVolume: "data0", DatabasePath: "shop.db", EmptyVolumes: []string{"data1", "data2"},
+		DatabaseVolume: "data0", DatabasePath: "shop.db", EmptyVolumes: []string{"data1", "data2"}, Live: []string{"/tmp/x/data"},
 		Services: []Service{
 			{
 				Name: "redis", Image: "redis:7", Aliases: []string{"shop-redis"}, Env: map[string]string{},
@@ -108,7 +108,7 @@ func TestLoadWithRealCompose(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := e.ComposeConfig(context.Background(), small.YAML, shopOptions.Env)
+	raw, err := e.ComposeConfig(context.Background(), dir, small.YAML, shopOptions.Env)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,14 +117,34 @@ func TestLoadWithRealCompose(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertApp(t, got, wantShop())
+	want := wantShop()
+	want.Live = []string{filepath.Join(dir, "data")}
+	assertApp(t, got, want)
+
+	// Where the live app keeps its files, so that nobody drills those.
+	t.Setenv("HOME", "/home/somebody")
+	live := filepath.Join(dir, "live.yml")
+	if err := os.WriteFile(live, []byte("services: {web: {image: a, volumes: ['./db:/data', '~/up:/up', '../next:/next', '/srv/x:/x']}}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Compose reads this one by itself when it looks for its own files.
+	if err := os.WriteFile(filepath.Join(dir, "docker-compose.override.yml"), []byte("services: {web: {volumes: ['/srv/other:/other']}}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err = Load(context.Background(), e, live, Options{Services: []string{"web"}, Database: "/data/app.db", StartEmpty: []string{"web:/up", "web:/next", "web:/x"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{filepath.Join(dir, "db"), "/home/somebody/up", filepath.Join(filepath.Dir(dir), "next"), "/srv/x"}; !reflect.DeepEqual(got.Live, want) {
+		t.Errorf("live folders %q, want %q", got.Live, want)
+	}
 
 	// An app may call its settings what it likes. Were docker told about
 	// these, it would look for another machine.
 	checkOwnNames(t, e)
 
 	// Compose's own errors can quote the file.
-	_, err = e.ComposeConfig(context.Background(), []byte("services: {web: {image: 'a', init: s3cr3t}}"), nil)
+	_, err = e.ComposeConfig(context.Background(), dir, []byte("services: {web: {image: 'a', init: s3cr3t}}"), nil)
 	if err == nil || strings.Contains(err.Error(), "s3cr3t") {
 		t.Errorf("got %v, want an error without the value", err)
 	}
@@ -218,7 +238,7 @@ func checkOwnNames(t *testing.T, n Normalizer) {
 // recordCompose answers like docker compose config and keeps what it was told.
 type recordCompose struct{ env map[string]string }
 
-func (r *recordCompose) ComposeConfig(_ context.Context, _ []byte, env map[string]string) ([]byte, error) {
+func (r *recordCompose) ComposeConfig(_ context.Context, _ string, _ []byte, env map[string]string) ([]byte, error) {
 	r.env = env
 	return []byte(`{"name":"x","services":{"web":{"image":"app:1","environment":{"DOCKER_MODE":null,"LD_THEME":"dark"},"volumes":[{"type":"bind","source":"/x","target":"/data"}]}}}`), nil
 }
@@ -233,7 +253,7 @@ func TestDockerIsNotSteeredByTheAppsVariables(t *testing.T) {
 
 type fakeCompose struct{ err error }
 
-func (f fakeCompose) ComposeConfig(context.Context, []byte, map[string]string) ([]byte, error) {
+func (f fakeCompose) ComposeConfig(context.Context, string, []byte, map[string]string) ([]byte, error) {
 	return nil, f.err
 }
 
