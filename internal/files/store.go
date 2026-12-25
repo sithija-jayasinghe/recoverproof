@@ -26,7 +26,8 @@ import (
 // Limits keep a backup from filling the disk. They are counted while
 // reading, because an archive can lie about its size.
 type Limits struct {
-	// Bytes is how much all files may hold together, unpacked.
+	// Bytes is how much all files may hold together, unpacked, and how
+	// large an archive may be: a zip's list of files is read all at once.
 	Bytes int64
 	// Entries is how many files and folders there may be.
 	Entries int
@@ -51,6 +52,8 @@ type Set struct {
 	Files   []File
 	Folders []string
 	Bytes   int64
+	// SHA256 is of the archive itself, and empty for a folder.
+	SHA256 string
 }
 
 // store collects what a backup holds.
@@ -59,6 +62,7 @@ type store struct {
 	limits  Limits
 	entries int
 	bytes   int64
+	sha256  string
 	files   map[string]File
 	folders map[string]bool
 }
@@ -146,7 +150,7 @@ func (s *store) finish() (*Set, error) {
 	if len(s.files) == 0 {
 		return nil, errors.New("holds no files")
 	}
-	set := &Set{Bytes: s.bytes}
+	set := &Set{Bytes: s.bytes, SHA256: s.sha256}
 	for name, f := range s.files {
 		if s.folders[name] || s.insideFile(name) {
 			return nil, errBoth

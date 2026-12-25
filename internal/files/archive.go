@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -25,9 +27,17 @@ func (s *store) readArchiveFile(ctx context.Context, name string) error {
 	if err != nil {
 		return fmt.Errorf("cannot be read: %w", bare(err))
 	}
+	if before.Size() > s.limits.Bytes {
+		return fmt.Errorf("is an archive of %d bytes, more than the limit of %d", before.Size(), s.limits.Bytes)
+	}
 	if err := s.readArchive(ctx, f, before.Size()); err != nil {
 		return err
 	}
+	h := sha256.New()
+	if _, err := io.Copy(h, &ctxReader{ctx, io.NewSectionReader(f, 0, before.Size())}); err != nil {
+		return fmt.Errorf("cannot be read: %w", bare(err))
+	}
+	s.sha256 = hex.EncodeToString(h.Sum(nil))
 	after, err := f.Stat()
 	if err != nil {
 		return fmt.Errorf("cannot be read: %w", bare(err))
