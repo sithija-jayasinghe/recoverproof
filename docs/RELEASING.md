@@ -38,13 +38,16 @@ version (0.x.y) only fixes bugs.
 - Version tags (`v*`) are protected: only a maintainer can create them, and
   they cannot be moved or deleted. A bad release is fixed with a new patch
   version, never by moving a tag.
-- CI and the release workflow test against a pinned Litestream (version
-  and SHA-256 in [`scripts/install-litestream.sh`](../scripts/install-litestream.sh)).
-  Dependabot cannot update it, so the
-  [Litestream version](../.github/workflows/litestream-version.yml)
-  workflow runs every Monday and fails when a newer Litestream is
-  released. To update, take the new version and the checksum of
-  `litestream-<version>-linux-x86_64.tar.gz` from the release's
+- CI and the release workflow test against a pinned Litestream and a pinned
+  S3 server, VersityGW (versions and SHA-256 in
+  [`scripts/install-litestream.sh`](../scripts/install-litestream.sh) and
+  [`scripts/install-s3-server.sh`](../scripts/install-s3-server.sh)).
+  Dependabot cannot update them, so the
+  [Pinned test programs](../.github/workflows/litestream-version.yml)
+  workflow runs every Monday and fails when a newer one is released. To
+  update, take the new version and the checksum of
+  `litestream-<version>-linux-x86_64.tar.gz` or
+  `versitygw_v<version>_Linux_x86_64.tar.gz` from the release's
   `checksums.txt`, change both lines in the script, and open a pull
   request; CI then runs the real end-to-end test against it. GitHub turns
   scheduled workflows off after 60 days without activity in the

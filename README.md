@@ -190,6 +190,9 @@ token on a test bucket:
 | Wrong secret | FAIL at `precheck.object` with 403 |
 | `-wal` object beside the backup | FAIL at `precheck.sidecar_files` |
 
+CI also drills a backup from a real S3 server, VersityGW, with a key that can
+only read.
+
 Not yet verified against AWS S3, Backblaze B2 or MinIO; if you run it against
 one of them, please open an issue with the result.
 
