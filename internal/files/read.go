@@ -10,7 +10,7 @@ import (
 )
 
 // Read copies the backup at name into dir, which must exist and be empty.
-// The backup is a folder, and is only ever opened for reading.
+// The backup is a folder or an archive, and is only ever opened for reading.
 func Read(ctx context.Context, name, dir string, limits Limits) (*Set, error) {
 	s, err := newStore(dir, limits)
 	if err != nil {
@@ -27,8 +27,10 @@ func Read(ctx context.Context, name, dir string, limits Limits) (*Set, error) {
 	switch {
 	case before.IsDir():
 		err = s.readFolder(ctx, name)
+	case before.Mode().IsRegular():
+		err = s.readArchiveFile(ctx, name)
 	default:
-		return nil, errors.New("the files backup is not a folder")
+		return nil, errors.New("the files backup is not a folder or a file")
 	}
 	var set *Set
 	if err == nil {
