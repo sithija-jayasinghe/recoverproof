@@ -19,7 +19,8 @@ files:
     path: ./media.tar.gz
     restore_to: "webserver:/usr/src/paperless/media"
     # Every document must be there, unchanged. Older versions of Paperless-ngx
-    # stored MD5; leave out ", checksum" for those.
+    # stored MD5; leave out ", checksum" for those. Then a lost document is
+    # noticed, but a damaged one is not.
     listed_by: >
       SELECT 'documents/originals/' || filename, checksum FROM documents_document
 

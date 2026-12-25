@@ -345,9 +345,10 @@ except `max_size`.
 
 This works without `app` too, on Linux, macOS and Windows. The checks are:
 
-1. `precheck.files.<name>`: the backup is there, and is not a folder that the
-   live app uses. That would prove that the app has its files, not that you
-   have a backup.
+1. `precheck.files.<name>`: the backup is there. With `app`, it must not be a
+   folder that the live app uses: that would prove that the app has its files,
+   not that you have a backup. Without `app` a drill can't tell, so never name
+   the live folder yourself.
 2. `restore.files.<name>`: everything is read into the sandbox and hashed. A
    damaged or cut-off archive, a link, a path that leaves the folder or a file
    that changes while it is read fails the drill. Nothing is skipped.
@@ -373,8 +374,10 @@ fails. That gap is real: a restore would lose them.
 - Only SHA-256 works, as text. Use `lower(hex(checksum))` if it is stored as a
   BLOB. For MD5 or SHA-1, leave that column out and use the size if there is
   one. Older Paperless-ngx versions stored MD5.
-- A row without a path or proof fails. Leave out rows that have no file with
-  `WHERE`.
+- With a second column, a row where it is empty fails, and so does a row
+  without a path. Leave out rows that have no file with `WHERE`.
+- With only a path, a file has to be there but may be damaged. The report then
+  says "by name only".
 
 **Good to know**
 
@@ -384,7 +387,11 @@ fails. That gap is real: a restore would lose them.
   the closed network, and are removed with them.
 - In the app they are open to every user in the container. An app that insists
   on strict permissions may not start.
+- Two files backups can go into the same folder of the app, but not if both
+  have the same file.
 - For restic, Borg or rclone, restore to a folder first and drill that folder.
+  The same goes for encrypted archives, and for a bucket with one object for
+  each uploaded file.
 
 ### The report
 
