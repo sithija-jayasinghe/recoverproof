@@ -32,21 +32,8 @@ func (d *run) prepareS3(ctx context.Context) fetchFunc {
 	var obj s3.Object
 
 	ok := d.step("precheck.credentials", "precheck", func() error {
-		creds := s3.Credentials{
-			AccessKeyID:     d.opt.Getenv(envAccessKey),
-			SecretAccessKey: d.opt.Getenv(envSecretKey),
-			SessionToken:    d.opt.Getenv(envSessionToken),
-		}
-		if creds.AccessKeyID == "" || creds.SecretAccessKey == "" {
-			return fmt.Errorf("set %s and %s in the environment (use a read-only key)", envAccessKey, envSecretKey)
-		}
 		var err error
-		client, err = s3.New(s3.Config{
-			Endpoint:    src.Endpoint,
-			Region:      src.Region,
-			PathStyle:   src.PathStyleEnabled(),
-			Credentials: creds,
-		})
+		client, err = newS3Client(src, d.opt.Getenv)
 		return err
 	}) &&
 		d.stepNote("precheck.object", "precheck", func() (string, error) {
@@ -90,6 +77,24 @@ func (d *run) prepareS3(ctx context.Context) fetchFunc {
 			d.step("restore.sqlite_header", "restore", func() error { return checkHeader(cp.path) })
 		return cp, ok
 	}
+}
+
+// newS3Client is a client for src with the credentials in the environment.
+func newS3Client(src *config.S3Source, getenv func(string) string) (*s3.Client, error) {
+	creds := s3.Credentials{
+		AccessKeyID:     getenv(envAccessKey),
+		SecretAccessKey: getenv(envSecretKey),
+		SessionToken:    getenv(envSessionToken),
+	}
+	if creds.AccessKeyID == "" || creds.SecretAccessKey == "" {
+		return nil, fmt.Errorf("set %s and %s in the environment (use a read-only key)", envAccessKey, envSecretKey)
+	}
+	return s3.New(s3.Config{
+		Endpoint:    src.Endpoint,
+		Region:      src.Region,
+		PathStyle:   src.PathStyleEnabled(),
+		Credentials: creds,
+	})
 }
 
 // findObject resolves the configured key, or the newest object under the
