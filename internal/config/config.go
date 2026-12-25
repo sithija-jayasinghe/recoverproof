@@ -37,8 +37,7 @@ type Config struct {
 	Report  Report   `yaml:"report"`
 	Notify  *Notify  `yaml:"notify"`
 	App     *App     `yaml:"app"`
-	// Files cannot be set yet.
-	Files []Files `yaml:"-"`
+	Files   []Files  `yaml:"files"`
 }
 
 // Files is a backup of the files that belong to the database, such as
@@ -242,6 +241,7 @@ const (
 	defaultReady      = 2 * time.Minute
 	defaultReportPath = "recoverproof-report.json"
 	defaultMaxSize    = 10 << 30 // 10 GiB
+	defaultMaxFiles   = 1_000_000
 )
 
 // IntegrityEnabled reports whether the integrity check runs.
@@ -286,6 +286,9 @@ func Load(path string) (*Config, error) {
 // backup that the drill has just tested.
 func (c *Config) checkOutputs(configPath string) error {
 	inputs := []struct{ what, path string }{{"the config file", configPath}, {"the backup (source.path)", c.Source.Path}}
+	for i, f := range c.Files {
+		inputs = append(inputs, struct{ what, path string }{fmt.Sprintf("the backup (files[%d].path)", i), f.Path})
+	}
 	outputs := []struct{ key, path string }{{"report.path", c.Report.Path}}
 	if a := c.App; a != nil {
 		inputs = append(inputs, struct{ what, path string }{"app.compose_file", a.ComposeFile}, struct{ what, path string }{"app.env_file", a.EnvFile})
@@ -305,6 +308,11 @@ func (c *Config) checkOutputs(configPath string) error {
 		}
 		if l := c.Source.Litestream; l != nil && inReplica(out.path, l.URL) {
 			errs = append(errs, fmt.Errorf("%s: is inside the Litestream replica; choose another folder", out.key))
+		}
+		for j, f := range c.Files {
+			if fi, err := os.Stat(f.Path); f.Path != "" && err == nil && fi.IsDir() && inFolder(out.path, f.Path) {
+				errs = append(errs, fmt.Errorf("%s: is inside a backup (files[%d].path); choose another folder", out.key, j))
+			}
 		}
 		if fi, err := os.Stat(out.path); err == nil && fi.IsDir() {
 			errs = append(errs, fmt.Errorf("%s: is a folder; give the name of a file", out.key))
@@ -339,8 +347,17 @@ func inReplica(path, replica string) bool {
 	if err != nil || u.Scheme != "file" {
 		return false
 	}
-	root := filepath.FromSlash(u.Path)
-	for dir := filepath.Dir(absolute(path)); ; dir = filepath.Dir(dir) {
+	return inFolder(path, filepath.FromSlash(u.Path))
+}
+
+// inFolder reports whether a file at path would be somewhere in root, also
+// through a link.
+func inFolder(path, root string) bool {
+	start := filepath.Dir(absolute(path))
+	if real, err := filepath.EvalSymlinks(start); err == nil {
+		start = real
+	}
+	for dir := start; ; dir = filepath.Dir(dir) {
 		if samePath(dir, root) {
 			return true
 		}
@@ -430,6 +447,18 @@ func Parse(data []byte) (*Config, error) {
 	if cfg.Notify != nil && cfg.Notify.On == "" {
 		cfg.Notify.On = NotifyOnFailure
 	}
+	for i := range cfg.Files {
+		f := &cfg.Files[i]
+		if f.MaxSize == 0 {
+			f.MaxSize = defaultMaxSize
+		}
+		if f.MaxFiles == 0 {
+			f.MaxFiles = defaultMaxFiles
+		}
+		if f.S3 != nil {
+			f.S3.MaxSize = f.MaxSize
+		}
+	}
 	if cfg.Source.S3 != nil && cfg.Source.S3.MaxSize == 0 {
 		cfg.Source.S3.MaxSize = defaultMaxSize
 	}
@@ -473,8 +502,11 @@ func checkNotEmpty(data []byte) error {
 	root := doc.Content[0]
 	for i := 0; i+1 < len(root.Content); i += 2 {
 		switch key := root.Content[i].Value; key {
-		case "checks", "app", "notify":
+		case "checks", "app", "notify", "files":
 			walk(key, root.Content[i+1])
+			if n := root.Content[i+1]; key == "files" && n.Kind == yaml.SequenceNode && len(n.Content) == 0 {
+				errs = append(errs, fmt.Errorf("config: line %d: files is empty; fill it in or remove the line", n.Line))
+			}
 		}
 	}
 	return errors.Join(errs...)
@@ -514,7 +546,7 @@ func (c *Config) validate() error {
 	case hasPath && strings.Contains(c.Source.Path, "://"):
 		add("source.path: must be a local file path; for S3 use the source.s3 block")
 	case c.Source.S3 != nil:
-		errs = append(errs, c.Source.S3.validate()...)
+		errs = append(errs, c.Source.S3.validate("source.s3")...)
 	case c.Source.Litestream != nil:
 		errs = append(errs, c.Source.Litestream.validate()...)
 	}
@@ -567,12 +599,67 @@ func (c *Config) validate() error {
 	if c.App != nil {
 		errs = append(errs, c.App.validate()...)
 	}
+	names := map[string]bool{}
+	for i, f := range c.Files {
+		errs = append(errs, f.validate(fmt.Sprintf("files[%d]", i), c.App)...)
+		if names[f.Name] {
+			add("files[%d].name: %q is used twice", i, f.Name)
+		}
+		names[f.Name] = true
+	}
 	return errors.Join(errs...)
+}
+
+// validate checks f, which is at where in the config.
+func (f *Files) validate(where string, app *App) []error {
+	var errs []error
+	add := func(format string, v ...any) { errs = append(errs, fmt.Errorf(where+format, v...)) }
+	if !drillName.MatchString(f.Name) {
+		add(".name: must be 1-63 characters of a-z, 0-9, '.', '_' or '-', starting with a letter or digit")
+	}
+	hasPath := strings.TrimSpace(f.Path) != ""
+	switch {
+	case hasPath == (f.S3 != nil):
+		add(": set either path (a folder or an archive) or s3 (an archive in S3-compatible storage)")
+	case strings.Contains(f.Path, "://"):
+		add(".path: must be a local path; for S3 use the s3 block")
+	case f.S3 != nil:
+		errs = append(errs, f.S3.validate(where+".s3")...)
+		if f.S3.MaxSize != 0 {
+			add(".s3.max_size: use %s.max_size instead; it also limits what is in the archive", where)
+		}
+	}
+	service, target, _ := strings.Cut(f.RestoreTo, ":")
+	switch {
+	case app == nil && f.RestoreTo != "":
+		add(".restore_to: is only for a drill with an app")
+	case app != nil && (!slices.Contains(app.Services, service) || !strings.HasPrefix(target, "/")):
+		// Without the files the app would start, and most pages would work.
+		add(".restore_to: say where the app expects the files, as SERVICE:/path with one of app.services")
+	}
+	if strings.TrimSpace(f.ListedBy) == "" && f.MinFiles <= 0 {
+		add(": set listed_by (a query for the files that the database knows about), min_files, or both")
+	}
+	if f.MinFiles < 0 {
+		add(".min_files: must not be negative")
+	}
+	if f.MaxSize < 0 {
+		add(".max_size: must be more than 0")
+	}
+	if f.MaxFiles < 0 {
+		add(".max_files: must be more than 0")
+	}
+	return errs
 }
 
 func (c *Config) resolvePaths(base string) {
 	if c.Source.Path != "" && !filepath.IsAbs(c.Source.Path) {
 		c.Source.Path = filepath.Join(base, c.Source.Path)
+	}
+	for i := range c.Files {
+		if f := &c.Files[i]; f.Path != "" && !filepath.IsAbs(f.Path) {
+			f.Path = filepath.Join(base, f.Path)
+		}
 	}
 	if !filepath.IsAbs(c.Report.Path) {
 		c.Report.Path = filepath.Join(base, c.Report.Path)
@@ -689,44 +776,45 @@ func (l *LitestreamSource) validate() []error {
 	return errs
 }
 
-func (s *S3Source) validate() []error {
+// validate checks s, which is at where in the config.
+func (s *S3Source) validate(where string) []error {
 	var errs []error
-	add := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
+	add := func(format string, a ...any) { errs = append(errs, fmt.Errorf(where+format, a...)) }
 	if s.Endpoint != "" {
 		u, err := url.Parse(s.Endpoint)
 		if err != nil {
-			add("source.s3.endpoint: invalid URL")
+			add(".endpoint: invalid URL")
 		} else if err := s3.CheckEndpoint(u); err != nil {
-			add("source.s3.endpoint: %s", strings.TrimPrefix(err.Error(), "s3: "))
+			add(".endpoint: %s", strings.TrimPrefix(err.Error(), "s3: "))
 		}
 	}
 	if strings.TrimSpace(s.Region) == "" {
-		add("source.s3.region: required (for Cloudflare R2 use auto)")
+		add(".region: required (for Cloudflare R2 use auto)")
 	}
 	if strings.TrimSpace(s.Bucket) == "" {
-		add("source.s3.bucket: required")
+		add(".bucket: required")
 	}
 	switch {
 	case s.Key != "" && s.Prefix != "":
-		add("source.s3: set either key or prefix, not both")
+		add(": set either key or prefix, not both")
 	case s.Key == "" && s.Prefix == "":
-		add("source.s3: set key (one object) or prefix with pattern (the newest matching object)")
+		add(": set key (one object) or prefix with pattern (the newest matching object)")
 	case s.Key != "":
 		if strings.HasSuffix(s.Key, "/") {
-			add("source.s3.key: must name an object, not a folder (use prefix and pattern for the newest object in a folder)")
+			add(".key: must name an object, not a folder (use prefix and pattern for the newest object in a folder)")
 		}
 		if s.Pattern != "" {
-			add("source.s3.pattern: only used with prefix")
+			add(".pattern: only used with prefix")
 		}
 	default:
 		if s.Pattern == "" {
-			add("source.s3.pattern: required with prefix, so that only backup files can be picked (for example *.db)")
+			add(".pattern: required with prefix, so that only backup files can be picked (for example *.db)")
 		} else if _, err := path.Match(s.Pattern, ""); err != nil {
-			add("source.s3.pattern: invalid pattern")
+			add(".pattern: invalid pattern")
 		}
 	}
 	if s.MaxSize < 0 {
-		add("source.s3.max_size: must be more than 0")
+		add(".max_size: must be more than 0")
 	}
 	return errs
 }
