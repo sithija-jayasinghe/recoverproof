@@ -118,7 +118,7 @@ func TestReadTarRefuses(t *testing.T) {
 		want string
 	}{
 		{"nothing", nil, "is empty"},
-		{"text", []byte(strings.Repeat("just some text\n", 100)), "is not a tar or tar.gz archive"},
+		{"text", []byte(strings.Repeat("just some text\n", 100)), "is not a tar, tar.gz or zip archive"},
 		{"short text", []byte("hello"), "cut off"},
 		{"no entries", makeTar(t), "holds no files"},
 		{"symbolic link", first(tar.TypeSymlink), "entry 1 is a symbolic link"},

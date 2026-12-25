@@ -2,6 +2,7 @@ package files
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -9,6 +10,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
+	"unicode/utf8"
 )
 
 // readArchiveFile reads an archive on disk.
@@ -49,6 +52,8 @@ func (s *store) readArchive(ctx context.Context, f io.ReaderAt, size int64) erro
 	switch {
 	case n == 0:
 		return errors.New("is empty")
+	case is("PK\x03\x04"), is("PK\x05\x06"):
+		return s.readZip(ctx, f, size)
 	case is("\x1f\x8b"):
 		z, err := gzip.NewReader(all)
 		if err != nil {
@@ -56,7 +61,7 @@ func (s *store) readArchive(ctx context.Context, f io.ReaderAt, size int64) erro
 		}
 		return s.readTar(&ctxReader{ctx, z})
 	case is("BZh") && bytes.HasSuffix(head, []byte("1AY&")), is("\xfd7zXZ\x00"), is("\x28\xb5\x2f\xfd"), is("7z\xbc\xaf\x27\x1c"):
-		return errors.New("is compressed in a way that is not supported; use tar or tar.gz")
+		return errors.New("is compressed in a way that is not supported; use tar, tar.gz or zip")
 	}
 	return s.readTar(all)
 }
@@ -106,7 +111,7 @@ func (s *store) readTar(r io.Reader) error {
 		}
 		if err != nil {
 			if s.entries == 0 && errors.Is(err, tar.ErrHeader) {
-				return errors.New("is not a tar or tar.gz archive")
+				return errors.New("is not a tar, tar.gz or zip archive")
 			}
 			return errDamaged(err)
 		}
@@ -151,4 +156,57 @@ func checkPadding(r io.Reader) error {
 			return errDamaged(err)
 		}
 	}
+}
+
+func (s *store) readZip(ctx context.Context, f io.ReaderAt, size int64) error {
+	z, err := zip.NewReader(f, size)
+	if err != nil {
+		return fmt.Errorf("is a damaged or cut off zip archive: %w", bare(err))
+	}
+	for _, e := range z.File {
+		if err := s.next(); err != nil {
+			return err
+		}
+		if err := s.zipEntry(ctx, e); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *store) zipEntry(ctx context.Context, e *zip.File) error {
+	const (
+		encrypted = 0x1
+		unix      = 3
+		macOS     = 19
+	)
+	name := e.Name
+	if e.NonUTF8 && !utf8.ValidString(name) {
+		return s.wrong("has a name in an unknown character set")
+	}
+	// Some Windows programs write backslashes between folders. Elsewhere
+	// they are part of a name.
+	if system := e.CreatorVersion >> 8; system != unix && system != macOS {
+		name = strings.ReplaceAll(name, `\`, "/")
+	}
+	mode := e.Mode()
+	switch {
+	case e.Flags&encrypted != 0:
+		return s.wrong("is encrypted")
+	case strings.HasSuffix(name, "/") || mode.IsDir():
+		if e.UncompressedSize64 != 0 {
+			return s.wrong("is a folder with data in it")
+		}
+		return s.folder(name)
+	case !mode.IsRegular():
+		return s.wrong("%s", kind(mode))
+	case e.UncompressedSize64 > uint64(s.limits.Bytes): // #nosec G115 -- limits are positive.
+		return fmt.Errorf("holds more than %d bytes", s.limits.Bytes)
+	}
+	r, err := e.Open()
+	if err != nil {
+		return s.wrong("cannot be read: %w", bare(err))
+	}
+	defer func() { _ = r.Close() }()
+	return s.file(name, int64(e.UncompressedSize64), e.Modified, &ctxReader{ctx, r}) // #nosec G115 -- checked above.
 }
