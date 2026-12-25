@@ -144,6 +144,10 @@ func TestFilesDrillReadsArchives(t *testing.T) {
 	if got := check(t, r, "precheck.files.remote").Detail; !strings.Contains(got, "newest of 1") {
 		t.Errorf("got %q", got)
 	}
+	c.Files[1].S3.MaxSize = config.Size(len(data) - 1)
+	if r, _ = runS3(t, c, goodEnv); r.Passed() || !strings.Contains(check(t, r, "precheck.files.remote").Detail, "more than max_size") {
+		t.Error("an archive over max_size must fail before it is downloaded")
+	}
 	if r, _ = runS3(t, c, envWith(nil)); r.Passed() || !strings.Contains(check(t, r, "precheck.files.remote").Detail, "AWS_ACCESS_KEY_ID") {
 		t.Error("a drill without credentials must fail")
 	}
