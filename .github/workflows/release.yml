@@ -50,10 +50,17 @@ jobs:
           bin="$(./scripts/install-litestream.sh "$RUNNER_TEMP/litestream")"
           echo "RECOVERPROOF_TEST_LITESTREAM=$bin" >> "$GITHUB_ENV"
 
+      - name: Install an S3 server for the end-to-end test
+        # Pinned version and checksum, in the script.
+        run: |
+          bin="$(./scripts/install-s3-server.sh "$RUNNER_TEMP/s3-server")"
+          echo "RECOVERPROOF_TEST_S3_SERVER=$bin" >> "$GITHUB_ENV"
+
       - name: Test
         env:
-          # Fail instead of skipping if Litestream or Docker is missing.
+          # Fail instead of skipping if one of these is missing.
           RECOVERPROOF_REQUIRE_LITESTREAM: "1"
+          RECOVERPROOF_REQUIRE_S3_SERVER: "1"
           RECOVERPROOF_REQUIRE_DOCKER: "1"
         run: go test -race ./...
 
