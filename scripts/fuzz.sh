@@ -5,9 +5,10 @@ set -euo pipefail
 
 fuzztime="${1:-30s}"
 cd "$(dirname "$0")/.."
+# Without a limit, making an archive smaller can take all of the time.
 for pkg in $(go list ./...); do
   for target in $(go test -list '^Fuzz' "$pkg" | grep '^Fuzz' || true); do
     echo "fuzz $pkg $target"
-    go test "$pkg" -run '^$' -fuzz "^${target}\$" -fuzztime "$fuzztime"
+    go test "$pkg" -run '^$' -fuzz "^${target}\$" -fuzztime "$fuzztime" -fuzzminimizetime 5x
   done
 done
