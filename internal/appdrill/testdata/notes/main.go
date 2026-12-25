@@ -74,6 +74,20 @@ func serve() {
 		}
 		fmt.Fprintf(w, "note: %s, user %d, greeting %s", text, os.Getuid(), os.Getenv("GREETING"))
 	})
+	// Files that belong to a note, in a folder of their own.
+	http.HandleFunc("/files/{name...}", func(w http.ResponseWriter, r *http.Request) {
+		data, err := os.ReadFile(os.Getenv("FILES") + "/" + r.PathValue("name"))
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprintf(w, "file: %s", data)
+	})
+	http.HandleFunc("/save/{name}", func(w http.ResponseWriter, r *http.Request) {
+		if err := os.WriteFile(os.Getenv("FILES")+"/"+r.PathValue("name"), []byte("new"), 0o600); err != nil {
+			http.Error(w, "cannot write", http.StatusInternalServerError)
+		}
+	})
 	http.HandleFunc("/crash", func(http.ResponseWriter, *http.Request) { os.Exit(7) })
 	log.Fatal(http.ListenAndServe(":8000", nil))
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/sithija-jayasinghe/recoverproof/internal/compose"
 	"github.com/sithija-jayasinghe/recoverproof/internal/docker"
+	"github.com/sithija-jayasinghe/recoverproof/internal/files"
 )
 
 // Database is the restored copy that the drill has already checked.
@@ -27,6 +28,8 @@ type Running struct {
 	Images map[string]string
 	// Containers maps each service to its container.
 	Containers map[string]string
+	// Restored says what the app got from each files backup.
+	Restored []Restored
 
 	// finishes marks the services that were meant to stop.
 	finishes map[string]bool
@@ -61,10 +64,11 @@ const (
 	healthTimeout = 30 * time.Second
 )
 
-// Start gives the app its own copy of the database, starts its services and
-// waits until all of them are ready, for at most within. The project must
-// have its network. The caller removes the project, whatever happens here.
-func Start(ctx context.Context, e *docker.Engine, p *docker.Project, app *compose.App, db Database, within time.Duration) (*Running, error) {
+// Start gives the app its own copy of the database and of the files in sets,
+// one for each of app.Restores. Then it starts the services and waits until
+// all of them are ready, for at most within. The project must have its
+// network. The caller removes the project, whatever happens here.
+func Start(ctx context.Context, e *docker.Engine, p *docker.Project, app *compose.App, db Database, sets []*files.Set, within time.Duration) (*Running, error) {
 	run := &Running{Containers: map[string]string{}}
 	found, health, err := images(ctx, e, app)
 	if err != nil {
@@ -74,10 +78,11 @@ func Start(ctx context.Context, e *docker.Engine, p *docker.Project, app *compos
 	for name, image := range found {
 		run.Images[name] = image.ID
 	}
-	volumes, err := fillVolumes(ctx, p, app, db)
+	volumes, restored, err := fillVolumes(ctx, p, app, db, sets)
 	if err != nil {
 		return nil, err
 	}
+	run.Restored = restored
 	for _, s := range app.Services {
 		c := docker.Container{
 			// The image by ID, so that it is the one that was looked up.

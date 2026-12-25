@@ -11,49 +11,198 @@ import (
 	"io"
 	"os"
 	"path"
+	"slices"
+	"sort"
 	"strings"
+	"time"
 
 	"github.com/sithija-jayasinghe/recoverproof/internal/compose"
 	"github.com/sithija-jayasinghe/recoverproof/internal/docker"
+	"github.com/sithija-jayasinghe/recoverproof/internal/files"
 )
 
-// fillVolumes makes the app's volumes and puts the database in its own. It
-// returns the volumes' full names.
+// Restored says what became of one files backup.
+type Restored struct {
+	Files int
+	Bytes int64
+	// OldDatabase counts copies of the app's database, and of the files
+	// that SQLite keeps beside it, which were left out: the app gets the
+	// database that the drill has checked.
+	OldDatabase int
+	// Hidden counts files that were left out because the app has another
+	// mount in their place, where it would not see them.
+	Hidden int
+}
+
+// databaseFiles are the endings of a database and what SQLite keeps beside it.
+var databaseFiles = []string{"", "-wal", "-shm", "-journal"}
+
+// item is a file on its way into the app.
+type item struct {
+	// name is where the loader has it.
+	name    string
+	from    string
+	size    int64
+	sha256  string
+	modTime time.Time
+}
+
+// layout is everything that goes into the app's volumes.
+type layout struct {
+	folders map[string]bool
+	items   []item
+	taken   map[string]bool
+}
+
+func newLayout() *layout { return &layout{folders: map[string]bool{}, taken: map[string]bool{}} }
+
+// folder adds a folder and the ones above it.
+func (l *layout) folder(name string) {
+	for ; name != "." && !l.folders[name]; name = path.Dir(name) {
+		l.folders[name] = true
+	}
+}
+
+func (l *layout) add(i item) error {
+	if l.taken[i.name] {
+		return errors.New("two restored files have the same place in the app")
+	}
+	l.taken[i.name] = true
+	l.items = append(l.items, i)
+	l.folder(path.Dir(i.name))
+	return nil
+}
+
+// addSet adds a files backup under root, which is where the loader has the
+// volume that r is on. database is the app's database in the loader. Two
+// backups may share a folder of the app, but not a file.
+func (l *layout) addSet(set *files.Set, r compose.Restore, root, database string) (Restored, error) {
+	var out Restored
+	top := path.Join(root, r.Path)
+	l.folder(top)
+	hidden := func(name string) bool {
+		return slices.ContainsFunc(r.Hidden, func(h string) bool { return name == h || strings.HasPrefix(name, h+"/") })
+	}
+	for _, name := range set.Folders {
+		if !hidden(name) {
+			l.folder(path.Join(top, name))
+		}
+	}
+	for _, f := range set.Files {
+		name := path.Join(top, f.Name)
+		switch {
+		case hidden(f.Name):
+			out.Hidden++
+			continue
+		case slices.ContainsFunc(databaseFiles, func(end string) bool { return name == database+end }):
+			out.OldDatabase++
+			continue
+		}
+		if err := l.add(item{name: name, from: f.Stored, size: f.Size, sha256: f.SHA256, modTime: f.ModTime}); err != nil {
+			return out, err
+		}
+		out.Files++
+		out.Bytes += f.Size
+	}
+	if out.Files == 0 {
+		return out, errors.New("a files backup has nothing for the app but an old database or files it would not see")
+	}
+	return out, nil
+}
+
+// check fails if something is both a file and a folder.
+func (l *layout) check() error {
+	for _, i := range l.items {
+		if l.folders[i.name] {
+			return errors.New("a restored file is where the app has a folder")
+		}
+	}
+	return nil
+}
+
+// CheckBackup fails if name, a files backup, is a folder that the live app or
+// any other app of this engine uses.
+func CheckBackup(name string, e *docker.Engine, app *compose.App) error {
+	return files.CheckNotLive(name, append(slices.Clone(app.Live), e.DataDir))
+}
+
+// fillVolumes makes the app's volumes, and puts the database and the files
+// from sets in them, one set for each of the app's Restores. It returns the
+// volumes' full names.
 //
-// The database, its folder and the empty volumes are open to every user in
-// the container. An app can run as any user, often one that is only known
-// inside its image, and the volumes exist only in the drill.
-func fillVolumes(ctx context.Context, p *docker.Project, app *compose.App, db Database) (map[string]string, error) {
+// Everything in them is open to every user in the container. An app can run
+// as any user, often one that is only known inside its image, and the
+// volumes exist only in the drill.
+func fillVolumes(ctx context.Context, p *docker.Project, app *compose.App, db Database, sets []*files.Set) (map[string]string, []Restored, error) {
+	if len(sets) != len(app.Restores) {
+		return nil, nil, fmt.Errorf("%d files backups for %d places in the app", len(sets), len(app.Restores))
+	}
+	// Where the loader has each volume.
+	roots := map[string]string{app.DatabaseVolume: "volume"}
+	names := []string{app.DatabaseVolume}
+	add := func(volume string) {
+		if roots[volume] == "" {
+			roots[volume] = fmt.Sprintf("volume%d", len(names))
+			names = append(names, volume)
+		}
+	}
+	for _, v := range app.EmptyVolumes {
+		add(v)
+	}
+	for _, r := range app.Restores {
+		add(r.Volume)
+	}
+
+	l := newLayout()
+	for _, name := range names {
+		l.folder(roots[name])
+	}
+	size, err := os.Stat(db.Path)
+	if err != nil {
+		return nil, nil, errors.New("cannot read the restored database")
+	}
+	database := path.Join("volume", app.DatabasePath)
+	if err := l.add(item{name: database, from: db.Path, size: size.Size(), sha256: db.SHA256}); err != nil {
+		return nil, nil, err
+	}
+	var restored []Restored
+	for i, r := range app.Restores {
+		got, err := l.addSet(sets[i], r, roots[r.Volume], database)
+		if err != nil {
+			return nil, nil, err
+		}
+		restored = append(restored, got)
+	}
+	if err := l.check(); err != nil {
+		return nil, nil, err
+	}
+
 	volumes := map[string]string{}
-	for _, name := range append([]string{app.DatabaseVolume}, app.EmptyVolumes...) {
+	var mounts []docker.Mount
+	for _, name := range names {
 		full, err := p.CreateVolume(ctx, name)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		volumes[name] = full
+		mounts = append(mounts, docker.Mount{Volume: full, Target: "/" + roots[name]})
 	}
 	// Files get into a volume through a container. This one never runs, so
 	// its image can be empty.
 	image, err := p.ImportImage(ctx, "loader", emptyImage())
 	if err != nil {
-		return nil, err
-	}
-	mounts := []docker.Mount{{Volume: volumes[app.DatabaseVolume], Target: "/volume"}}
-	var empty []string
-	for i, name := range app.EmptyVolumes {
-		empty = append(empty, fmt.Sprintf("empty%d", i))
-		mounts = append(mounts, docker.Mount{Volume: volumes[name], Target: "/" + empty[i]})
+		return nil, nil, err
 	}
 	loader, err := p.Create(ctx, docker.Container{
 		Name: "recoverproof-loader", Image: image, Command: []string{"/never-run"}, Mounts: mounts,
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if err := copyDatabase(ctx, p, loader, empty, app.DatabasePath, db); err != nil {
-		return nil, err
+	if err := l.copyInto(ctx, p, loader); err != nil {
+		return nil, nil, err
 	}
-	return volumes, nil
+	return volumes, restored, nil
 }
 
 func emptyImage() io.Reader {
@@ -64,64 +213,87 @@ func emptyImage() io.Reader {
 	return &b
 }
 
-// copyDatabase streams the database into the loader's volume, and fails if
-// it is no longer the file that the drill checked. empty are the folders
-// where the loader has the volumes that stay empty.
-func copyDatabase(ctx context.Context, p *docker.Project, loader string, empty []string, target string, db Database) error {
-	f, err := os.Open(db.Path)
-	if err != nil {
-		return fmt.Errorf("cannot read the restored database: %w", err)
-	}
-	defer func() { _ = f.Close() }()
-	fi, err := f.Stat()
-	if err != nil {
-		return fmt.Errorf("cannot read the restored database: %w", err)
-	}
+// copyInto streams everything into the loader's volumes.
+func (l *layout) copyInto(ctx context.Context, p *docker.Project, loader string) error {
 	r, w := io.Pipe()
-	hash := sha256.New()
 	written := make(chan error, 1)
 	go func() {
-		err := writeArchive(w, empty, target, fi.Size(), io.TeeReader(f, hash))
+		err := l.write(w)
 		_ = w.CloseWithError(err)
 		written <- err
 	}()
-	err = p.CopyInto(ctx, loader, "/", r)
-	_ = r.CloseWithError(errors.New("docker stopped reading"))
-	if werr := <-written; err == nil && werr != nil {
-		err = werr
+	err := p.CopyInto(ctx, loader, "/", r)
+	_ = r.CloseWithError(errStopped)
+	// What went wrong here says more than what docker made of it.
+	if werr := <-written; werr != nil && !errors.Is(werr, errStopped) {
+		return werr
 	}
-	if err != nil {
-		return fmt.Errorf("cannot copy the database into the drill: %w", err)
+	switch {
+	case err == nil || ctx.Err() != nil:
+		return err
+	case strings.Contains(err.Error(), "no space left"):
+		return errors.New("cannot copy the restored data into the drill: no space left where Docker keeps its data")
 	}
-	if got := hex.EncodeToString(hash.Sum(nil)); got != db.SHA256 {
-		return errors.New("the restored database changed after it was checked")
-	}
-	return nil
+	// Docker's message can have the name of a file.
+	return errors.New("cannot copy the restored data into the drill: docker did not take it")
 }
 
-func writeArchive(out io.Writer, empty []string, target string, size int64, data io.Reader) error {
+var errStopped = errors.New("docker stopped reading")
+
+// write makes an archive of the layout. It fails if a file is no longer what
+// the drill has checked.
+func (l *layout) write(out io.Writer) error {
 	w := tar.NewWriter(out)
-	for _, d := range empty {
-		if err := w.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: d + "/", Mode: 0o777}); err != nil {
+	// Every folder is named, starting with the ones the volumes are mounted
+	// at. Docker would not change their mode if the archive were unpacked
+	// right into them, and SQLite needs to add files next to its own.
+	folders := make([]string, 0, len(l.folders))
+	for name := range l.folders {
+		folders = append(folders, name)
+	}
+	sort.Strings(folders)
+	for _, name := range folders {
+		if err := writeHeader(w, &tar.Header{Typeflag: tar.TypeDir, Name: name + "/", Mode: 0o777}); err != nil {
 			return err
 		}
 	}
-	// Each folder down to the file, starting with the one the volume is
-	// mounted at. Docker would not change that one's mode if the archive were
-	// unpacked right into it, and SQLite needs to add files next to its own.
-	target = path.Join("volume", target)
-	parts := strings.Split(path.Dir(target), "/")
-	for i := range parts {
-		d := strings.Join(parts[:i+1], "/")
-		if err := w.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: d + "/", Mode: 0o777}); err != nil {
+	for _, i := range l.items {
+		if err := i.write(w); err != nil {
 			return err
 		}
-	}
-	if err := w.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: target, Mode: 0o666, Size: size}); err != nil {
-		return err
-	}
-	if _, err := io.Copy(w, data); err != nil {
-		return err
 	}
 	return w.Close()
+}
+
+var errChanged = errors.New("the restored data changed after it was checked")
+
+func writeHeader(w *tar.Writer, h *tar.Header) error {
+	err := w.WriteHeader(h)
+	if err != nil && !errors.Is(err, errStopped) {
+		// Without the reason, which has the name.
+		return errors.New("cannot copy a restored file or folder into the drill")
+	}
+	return err
+}
+
+func (i item) write(w *tar.Writer) error {
+	f, err := os.Open(i.from)
+	if err != nil {
+		return errors.New("cannot read the restored data")
+	}
+	defer func() { _ = f.Close() }()
+	if err := writeHeader(w, &tar.Header{Typeflag: tar.TypeReg, Name: i.name, Mode: 0o666, Size: i.size, ModTime: i.modTime}); err != nil {
+		return err
+	}
+	hash := sha256.New()
+	switch _, err := io.Copy(w, io.TeeReader(f, hash)); {
+	case errors.Is(err, tar.ErrWriteTooLong):
+		return errChanged
+	case err != nil:
+		return err
+	}
+	if hex.EncodeToString(hash.Sum(nil)) != i.sha256 {
+		return errChanged
+	}
+	return nil
 }
