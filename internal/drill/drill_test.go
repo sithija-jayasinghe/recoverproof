@@ -61,7 +61,7 @@ func baseConfig(path string) *config.Config {
 		Timeout: config.Duration(time.Minute),
 		Checks: config.Checks{
 			ForeignKeys: true,
-			MinRows:     map[string]int64{"leads": 3, "clicks": 1},
+			MinRows:     map[string]config.Whole{"leads": 3, "clicks": 1},
 			Freshness:   &config.Freshness{Query: "SELECT MAX(created_at) FROM events", MaxAge: config.Duration(24 * time.Hour)},
 			SQL: []config.Assertion{
 				{Name: "no orphan clicks", Query: "SELECT count(*) FROM clicks WHERE lead_id NOT IN (SELECT id FROM leads)", Expect: config.Scalar{Set: true, IsInt: true, Int: 0}},
@@ -239,12 +239,12 @@ func TestDataCheckFailures(t *testing.T) {
 	}{
 		{
 			name:   "too few rows",
-			modify: func(c *config.Config) { c.Checks.MinRows = map[string]int64{"leads": 10} },
+			modify: func(c *config.Config) { c.Checks.MinRows = map[string]config.Whole{"leads": 10} },
 			failed: "data.min_rows.leads", detail: "3 row(s), want at least 10",
 		},
 		{
 			name:   "missing table",
-			modify: func(c *config.Config) { c.Checks.MinRows = map[string]int64{"orders": 1} },
+			modify: func(c *config.Config) { c.Checks.MinRows = map[string]config.Whole{"orders": 1} },
 			failed: "data.min_rows.orders", detail: "no such table",
 		},
 		{

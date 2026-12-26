@@ -240,6 +240,25 @@ func TestNotifications(t *testing.T) {
 			t.Fatalf("exit %d, notifications %+v", code, res.Notifications)
 		}
 	})
+	t.Run("a broken alert is noticed when there is nothing to send", func(t *testing.T) {
+		for _, tt := range []struct{ url, detail string }{
+			{"", "TEST_SLACK_URL is not set"},
+			{"http://hooks.example.com/secret-path-abc", "must use https (plain http is only allowed for localhost)"},
+			{"secret-path-abc", "not a valid URL"},
+		} {
+			slackHits, hookHits = 0, 0
+			code, res, stderr := run(t, pass, "failure", tt.url, hook.URL)
+			if code != exitDrillFail || res.Status != "PASS" || slackHits+hookHits != 0 {
+				t.Errorf("%q: exit %d, drill %s, sent %d", tt.url, code, res.Status, slackHits+hookHits)
+			}
+			if n := res.Notifications; len(n) != 2 || n[0].Status != "failed" || n[0].Detail != tt.detail || n[1].Status != "skipped" {
+				t.Errorf("%q: notifications %+v", tt.url, n)
+			}
+			if !strings.Contains(stderr, "slack notification failed: "+tt.detail) || strings.Contains(stderr, "secret-path-abc") {
+				t.Errorf("%q: stderr %q", tt.url, stderr)
+			}
+		}
+	})
 	t.Run("plain http to another host is refused", func(t *testing.T) {
 		code, res, _ := run(t, pass, "always", "http://hooks.example.com/x", hook.URL)
 		if code != exitDrillFail || !strings.Contains(res.Notifications[0].Detail, "https") {

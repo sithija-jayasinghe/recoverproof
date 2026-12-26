@@ -115,7 +115,8 @@ Use `--trigger` to record what started the drill, such as `schedule` or `ci`.
 
 1. **Prechecks** the backup: it exists, starts with the SQLite header, and has
    no `-wal` or `-journal` file beside it (which would mean the file alone may
-   be missing changes).
+   be missing changes). If the path is a link, such as `latest.db`, the real
+   file is checked too.
 2. **Restores** it: copies the file into a private temporary directory,
    recording its SHA-256, and opens the copy. The original backup is never
    opened by SQLite and is never changed.
@@ -123,7 +124,7 @@ Use `--trigger` to record what started the drill, such as `schedule` or `ci`.
    - `integrity`: `PRAGMA integrity_check` must return exactly `ok`; this
      includes FTS5 and R-Tree indexes
    - `foreign_keys`: no row may break a foreign key
-   - `min_rows`: each listed table has at least N rows
+   - `min_rows`: each listed table has at least N rows (a whole number)
    - `freshness`: the newest timestamp is at most `max_age` old (RPO), and
      not in the future
    - `sql`: your own read-only queries, each returning exactly one expected
@@ -428,7 +429,8 @@ them; a URL written in the config is rejected. URLs must use `https` (plain
   and check names are shown as code, so they can't mention a channel or
   turn into links. Checked with a real Slack incoming webhook
   (December 2026).
-- With `on: failure`, a passing drill is recorded as `skipped`.
+- With `on: failure`, a passing drill is recorded as `skipped`. The variable
+  must still be set and hold a usable URL, or the run exits `1`.
 - Each notification's outcome is in the report's `notifications` field.
 - A notification that cannot be delivered (unset variable, refused URL,
   error after one retry) makes the run exit `1`, even if the drill passed,

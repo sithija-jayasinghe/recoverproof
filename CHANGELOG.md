@@ -7,6 +7,17 @@ change the config or report format.
 
 ## [Unreleased]
 
+### Fixed
+
+- A backup path that is a link, such as `latest.db`, passed even with a `-wal`
+  or `-journal` file beside the real file, so a backup missing recent changes
+  could pass. Both places are now checked, and the link is followed only once.
+- `min_rows: 1.9` was read as 1, which made the check weaker than what was
+  written. Decimals are now refused there and in `min_files`, `max_files`,
+  `port` and `status`.
+- With `on: failure`, an unset or refused webhook URL went unnoticed while
+  drills passed. It now makes every run exit `1`, as the README says.
+
 ## [0.4.2] - 2026-12-26
 
 Fixes for a crash that ended a drill without a report or an alert, and for

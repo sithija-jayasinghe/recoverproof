@@ -202,7 +202,7 @@ func (d *run) execute(ctx context.Context) {
 		d.step("data.foreign_keys", "data", func() error { return checkForeignKeys(ctx, db) })
 	}
 	for _, table := range sortedKeys(ch.MinRows) {
-		want := ch.MinRows[table]
+		want := int64(ch.MinRows[table])
 		d.step("data.min_rows."+table, "data", func() error {
 			n, err := countRows(ctx, db, table)
 			if err != nil {
@@ -254,7 +254,7 @@ func (d *run) prepareLocal(ctx context.Context) fetchFunc {
 		return err
 	}) &&
 		d.step("precheck.sqlite_header", "precheck", func() error { return checkHeader(src.path) }) &&
-		d.step("precheck.sidecar_files", "precheck", func() error { return checkSidecars(src.path) })
+		d.step("precheck.sidecar_files", "precheck", func() error { return checkSidecars(d.cfg.Source.Path, src.path) })
 	if !ok {
 		return nil
 	}
