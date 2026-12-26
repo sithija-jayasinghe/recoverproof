@@ -21,6 +21,7 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
+	"runtime/debug"
 	"sort"
 	"time"
 
@@ -47,6 +48,9 @@ type Options struct {
 	// Program is the Recoverproof program that app drills run inside the
 	// drill's network. Empty means this one.
 	Program string
+	// Crashed gets the stack when a bug stops the drill. It has no values
+	// from the backup.
+	Crashed func(stack []byte)
 }
 
 // Run runs the drill described by cfg and returns its finished report.
@@ -75,9 +79,39 @@ func Run(ctx context.Context, cfg *config.Config, opt Options) *report.Report {
 	setTargets(r, cfg)
 
 	d := &run{cfg: cfg, opt: opt, r: r}
-	d.execute(ctx)
+	d.executeSafely(ctx)
 	r.Finish(opt.Now())
 	return r
+}
+
+// executeSafely is execute for a drill that may hit a bug and panic. That must
+// still end in a failed report and an alert. By then, execute has removed the
+// sandbox and the app.
+func (d *run) executeSafely(ctx context.Context) {
+	defer func() {
+		if p := recover(); p == nil {
+			return
+		}
+		if d.opt.Crashed != nil {
+			d.opt.Crashed(debug.Stack())
+		}
+		// Without the reason, which could have data in it.
+		d.fail("drill.crashed", "drill", "a bug in Recoverproof stopped the drill; run it by hand to see where, and please report it")
+		// The checks that it did not get to.
+		done, seen := d.r.Checks, map[string]bool{}
+		for _, c := range done {
+			seen[c.Name] = true
+		}
+		d.r.Checks = nil
+		d.notRun("the drill crashed")
+		for _, c := range d.r.Checks {
+			if !seen[c.Name] {
+				done = append(done, c)
+			}
+		}
+		d.r.Checks = done
+	}()
+	d.execute(ctx)
 }
 
 type run struct {

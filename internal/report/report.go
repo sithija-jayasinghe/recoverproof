@@ -33,7 +33,7 @@ type Check struct {
 	// Name identifies the check, for example "data.integrity".
 	Name string `json:"name"`
 	// Stage groups checks: "precheck", "restore", "data", "files",
-	// "app" or "cleanup".
+	// "app", "cleanup" or, when a bug stopped it, "drill".
 	Stage  string `json:"stage"`
 	Status Status `json:"status"`
 	// Detail says what was found, or why the check failed. It never holds

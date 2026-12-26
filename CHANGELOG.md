@@ -7,6 +7,16 @@ change the config or report format.
 
 ## [Unreleased]
 
+### Fixed
+
+- A query that is empty or only a comment crashed the drill, without a report
+  or an alert. It is now a failed check that says why. This was easy to hit
+  with a `--` comment in a YAML `>` block, which joins the lines.
+- If a bug does stop a drill, the report is still written, as a failure, and
+  the alert is sent.
+- `expect` failed for a right value in a column declared as `BOOLEAN`, `DATE`
+  or `DATETIME`. Values are now compared as SQLite stores them.
+
 ## [0.4.1] - 2026-12-26
 
 A fix for files backups in archives made on a Mac.

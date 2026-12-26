@@ -115,6 +115,9 @@ func runDrill(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		Version: version.Version,
 		Trigger: *trigger,
 		Now:     time.Now,
+		Crashed: func(stack []byte) {
+			fmt.Fprintf(stderr, "recoverproof: a bug stopped the drill; please report it with these lines:\n%s\n", stack)
+		},
 	})
 	return finish(ctx, r, cfg, stdout, stderr)
 }
