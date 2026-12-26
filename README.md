@@ -225,6 +225,9 @@ backups):
 - Not on Windows: Litestream publishes no Windows build, so on Windows
   `precheck.litestream` fails and says so. Run Litestream drills on Linux
   or macOS, for example in WSL. Other sources are not affected.
+- The URL is only the bucket and path (or folder). One with a `?` or a port is
+  refused, because Litestream would take an endpoint from it unchecked. Write
+  a `?` in a name as `%3F`.
 - For `s3://` replicas, credentials come from `AWS_ACCESS_KEY_ID` /
   `AWS_SECRET_ACCESS_KEY` (and `AWS_SESSION_TOKEN`), checked before
   anything runs. Litestream gets only those, a private `HOME` and cloud

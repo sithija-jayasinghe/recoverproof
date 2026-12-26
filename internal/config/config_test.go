@@ -159,6 +159,10 @@ func TestParseRejects(t *testing.T) {
 		{"litestream s3 no region", "drill: d\nsource: {type: sqlite, litestream: {url: 's3://b/app'}}\n", "region: required"},
 		{"litestream s3 no bucket", "drill: d\nsource: {type: sqlite, litestream: {url: 's3:///app', region: auto}}\n", "give the bucket"},
 		{"litestream http endpoint", "drill: d\nsource: {type: sqlite, litestream: {url: 's3://b/app', region: auto, endpoint: 'http://s3.example.com'}}\n", "must use https"},
+		{"litestream endpoint in the url", "drill: d\nsource: {type: sqlite, litestream: {url: 's3://b/app?endpoint=http://s3.example.com', region: auto}}\n", "use the endpoint and region settings"},
+		{"litestream empty query", "drill: d\nsource: {type: sqlite, litestream: {url: 's3://b/app?', region: auto}}\n", `must not have a "?"`},
+		{"litestream port in the url", "drill: d\nsource: {type: sqlite, litestream: {url: 's3://b.s3.example.com:9000/app', region: auto}}\n", "must not have a port"},
+		{"litestream file with a query", "drill: d\nsource: {type: sqlite, litestream: {url: 'file:///backups/a?b'}}\n", "write %3F if it is part of a name"},
 		{"litestream relative file", "drill: d\nsource: {type: sqlite, litestream: {url: 'file://backups/app'}}\n", "absolute path"},
 		{"litestream file with region", "drill: d\nsource: {type: sqlite, litestream: {url: 'file:///b', region: auto}}\n", "only for s3://"},
 		{"litestream gcs", "drill: d\nsource: {type: sqlite, litestream: {url: 'gs://b/app'}}\n", `"gs" replicas are not supported yet`},
@@ -282,6 +286,14 @@ func TestParseLitestreamSource(t *testing.T) {
 	l := c.Source.Litestream
 	if !l.IsS3() || l.MaxSize != defaultMaxSize || l.Binary != "" {
 		t.Fatalf("unexpected litestream source: %+v", l)
+	}
+	for _, u := range []string{"s3://b/a%3Fb", "s3://b.with.dots/app"} {
+		if _, err := Parse([]byte("drill: d\nsource: {type: sqlite, litestream: {url: '" + u + "', region: auto}}\n")); err != nil {
+			t.Errorf("%s must be accepted: %v", u, err)
+		}
+	}
+	if _, err := Parse([]byte("drill: d\nsource: {type: sqlite, litestream: {url: 'file:///backups/a%3Fb'}}\n")); err != nil {
+		t.Errorf("a folder with a question mark must be accepted: %v", err)
 	}
 	if c, err = Parse([]byte("drill: d\nsource: {type: sqlite, litestream: {url: 'file:///var/backups/app', binary: /opt/litestream}}\n")); err != nil || c.Source.Litestream.IsS3() {
 		t.Fatalf("file replica: %v %+v", err, c)

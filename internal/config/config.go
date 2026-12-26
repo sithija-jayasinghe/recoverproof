@@ -773,6 +773,15 @@ func (l *LitestreamSource) validate() []error {
 	if u != nil && u.User != nil {
 		add("source.litestream.url: must not contain credentials; they are read from the environment")
 	}
+	// Litestream takes settings from these, an endpoint with plain http among
+	// them, and nothing here would have checked it. For a file replica it
+	// drops what follows the "?", which leaves another folder.
+	if u != nil && (u.RawQuery != "" || u.ForceQuery) {
+		add(`source.litestream.url: must not have a "?"; use the endpoint and region settings, or write %%3F if it is part of a name`)
+	}
+	if u != nil && u.Scheme == "s3" && strings.Contains(u.Host, ":") {
+		add("source.litestream.url: must not have a port; give the bucket here and the address in endpoint")
+	}
 	return errs
 }
 
