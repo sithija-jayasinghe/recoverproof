@@ -138,10 +138,15 @@ func (fr *filesRun) check(ctx context.Context, db *sql.DB, app *appRun) {
 		}
 		if want := b.cfg.MinFiles; want > 0 {
 			fr.d.stepNote("files."+b.cfg.Name+".min_files", "files", func() (string, error) {
-				if n := int64(len(set.Files)); n < want {
-					return "", fmt.Errorf("%d file(s), want at least %d", n, want)
+				n, extras := countFiles(set)
+				note := fmt.Sprintf("%d file(s)", n)
+				if extras > 0 {
+					note += fmt.Sprintf(", not counting %d that a Mac added", extras)
 				}
-				return fmt.Sprintf("%d file(s)", len(set.Files)), nil
+				if n < want {
+					return "", fmt.Errorf("%s, want at least %d", note, want)
+				}
+				return note, nil
 			})
 		}
 		if b.cfg.ListedBy != "" {
@@ -150,6 +155,19 @@ func (fr *filesRun) check(ctx context.Context, db *sql.DB, app *appRun) {
 			})
 		}
 	}
+}
+
+// countFiles counts the files of a backup, apart from those that a Mac added
+// to the archive: they would make up for files that are lost.
+func countFiles(set *files.Set) (n, extras int64) {
+	for _, f := range set.Files {
+		if f.MacExtra {
+			extras++
+		} else {
+			n++
+		}
+	}
+	return n, extras
 }
 
 // sets are the files for each of app.Restores.

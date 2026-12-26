@@ -354,7 +354,8 @@ This works without `app` too, on Linux, macOS and Windows. The checks are:
    that changes while it is read fails the drill. Nothing is skipped.
 3. `files.<name>.min_files` and `files.<name>.listed`: there are enough files,
    and each one the database lists is there, with the right size or SHA-256.
-   Files that the database does not list are fine.
+   Files that the database does not list are fine. The `._` files that a Mac
+   adds to an archive do not count for `min_files`.
 4. With `app`, the files go into the app's own copy at `restore_to`, which can
    also be in the folder of its database. Add a page that shows a known file.
    The app gets no old copy of its database from the files, and only files

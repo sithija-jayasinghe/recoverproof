@@ -7,6 +7,12 @@ change the config or report format.
 
 ## [Unreleased]
 
+### Fixed
+
+- `files`: `min_files` counted the hidden `._` files that a Mac's `tar` adds to
+  an archive, one for each file and folder. They could make up for lost files,
+  so a drill with only `min_files` could pass. `listed_by` was not affected.
+
 ## [0.4.0] - 2026-12-26
 
 A drill can now restore an app's uploaded files with its database, and notice
