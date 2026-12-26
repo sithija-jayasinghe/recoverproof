@@ -11,7 +11,7 @@ sandbox and checks that the data is intact, complete and recent, and that no
 file the database knows about is missing. Then it can start your app on the
 restored data, in a network with no way out, and check that its pages work. Every drill writes an evidence report.
 
-> Status: **v0.3, early.** SQLite backups from a local file, S3-compatible
+> Status: **v0.4, early.** SQLite backups from a local file, S3-compatible
 > storage or a Litestream replica, with Slack and webhook notifications.
 > [App drills](#app-drills) work for apps that use SQLite and Docker Compose,
 > on Linux. Backup security checks are on the [roadmap](#roadmap). Before
@@ -71,7 +71,7 @@ check it, and put `recoverproof` on your `PATH`:
 sha256sum --ignore-missing -c SHA256SUMS      # macOS: shasum -a 256 --ignore-missing -c SHA256SUMS
 
 # Check it was built by this repository's release workflow (GitHub CLI)
-gh attestation verify recoverproof_0.3.2_linux_amd64.tar.gz --repo sithija-jayasinghe/recoverproof
+gh attestation verify recoverproof_0.4.0_linux_amd64.tar.gz --repo sithija-jayasinghe/recoverproof
 ```
 
 The signed provenance is also attached as
@@ -466,7 +466,7 @@ typo can never turn into a check that silently does not run.
 - [x] Start the app's Docker Compose services on an isolated network
 - [x] Page checks (status, body contains, known record visible)
 
-**v0.4: the app's files**
+**v0.4: the app's files** (released)
 - [x] Restore files from a folder or an archive, on disk or in S3
 - [x] Compare them with what the database lists, by SHA-256 or size
 - [x] Give them to the app
