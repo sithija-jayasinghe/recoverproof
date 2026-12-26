@@ -120,6 +120,12 @@ func findObject(ctx context.Context, c *s3.Client, src *config.S3Source) (s3.Obj
 	if len(matches) == 0 {
 		return s3.Object{}, "", fmt.Errorf("no object under s3://%s/%s matches %q (%d object(s) listed)", src.Bucket, src.Prefix, src.Pattern, len(all))
 	}
+	// Without its date, a newer backup would look like the oldest one.
+	for _, o := range matches {
+		if len(matches) > 1 && o.LastModified.IsZero() {
+			return s3.Object{}, "", fmt.Errorf("cannot tell which backup is the newest: the storage gave no usable date for %s", o.Key)
+		}
+	}
 	// Newest first; on a tie, the greatest key.
 	sort.Slice(matches, func(i, j int) bool {
 		if !matches[i].LastModified.Equal(matches[j].LastModified) {

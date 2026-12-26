@@ -7,6 +7,12 @@ change the config or report format.
 
 ## [Unreleased]
 
+### Fixed
+
+- With `prefix`, a backup that the storage listed without a readable date, or
+  on a page that was not a listing, was passed over, and the drill could pass
+  on an older one. Both now fail the drill.
+
 ## [0.4.3] - 2026-12-26
 
 Fixes for a backup that could pass while missing recent changes, and for two

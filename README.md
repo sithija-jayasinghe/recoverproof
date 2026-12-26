@@ -169,7 +169,8 @@ What changes for an S3 source:
 - The object must exist, be a plausible size and not be larger than
   `max_size`. With `prefix`, only names matching `pattern` can be picked, so
   a newer checksum or `-wal` file never wins. The report says which object
-  was picked.
+  was picked. If the storage's answer doesn't show which one is the newest,
+  the drill fails.
 - A `-wal` or `-journal` object next to the backup fails the drill. If the
   key isn't allowed to check (S3 answers 403 instead of 404), the drill fails
   too, rather than assuming there is none.

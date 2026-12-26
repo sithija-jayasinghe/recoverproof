@@ -224,7 +224,10 @@ func (c *Client) Download(ctx context.Context, bucket string, obj Object, w io.W
 // maxListPages stops a listing that never ends (1000 keys per page).
 const maxListPages = 10000
 
-// List returns every object under prefix, following continuation tokens.
+// List returns every object under prefix, following continuation tokens. An
+// object whose date cannot be read has a zero LastModified. An answer that is
+// not a listing is an error: read as an empty page, it would hide the objects
+// that should have been on it.
 func (c *Client) List(ctx context.Context, bucket, prefix string) ([]Object, error) {
 	var out []Object
 	token := ""
@@ -266,8 +269,9 @@ func (c *Client) List(ctx context.Context, bucket, prefix string) ([]Object, err
 }
 
 type listResult struct {
-	IsTruncated           bool   `xml:"IsTruncated"`
-	NextContinuationToken string `xml:"NextContinuationToken"`
+	XMLName               xml.Name `xml:"ListBucketResult"`
+	IsTruncated           bool     `xml:"IsTruncated"`
+	NextContinuationToken string   `xml:"NextContinuationToken"`
 	Contents              []struct {
 		Key          string `xml:"Key"`
 		LastModified string `xml:"LastModified"`
