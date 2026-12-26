@@ -7,6 +7,11 @@ change the config or report format.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-26
+
+A drill can now restore an app's uploaded files with its database, and notice
+when one is missing or damaged. Configs for 0.3 work unchanged.
+
 ### Added
 
 - `files`: restore an app's uploaded files together with its database, from a
@@ -196,7 +201,8 @@ First release: recovery drills for SQLite backups.
   (http only for localhost), refuses redirects and pins downloads to the
   object's ETag.
 
-[Unreleased]: https://github.com/sithija-jayasinghe/recoverproof/compare/v0.3.2...HEAD
+[Unreleased]: https://github.com/sithija-jayasinghe/recoverproof/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/sithija-jayasinghe/recoverproof/compare/v0.3.2...v0.4.0
 [0.3.2]: https://github.com/sithija-jayasinghe/recoverproof/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/sithija-jayasinghe/recoverproof/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/sithija-jayasinghe/recoverproof/compare/v0.2.2...v0.3.0
