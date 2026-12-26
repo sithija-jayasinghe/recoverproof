@@ -239,7 +239,7 @@ func (d *run) prepareLocal(ctx context.Context) fetchFunc {
 }
 
 func (d *run) freshness(ctx context.Context, db *sql.DB, f *config.Freshness) error {
-	v, err := singleValue(ctx, db, f.Query)
+	v, err := singleTime(ctx, db, f.Query)
 	if err != nil {
 		return err
 	}

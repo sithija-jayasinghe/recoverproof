@@ -198,69 +198,132 @@ func quoteIdent(s string) string {
 	return `"` + strings.ReplaceAll(s, `"`, `""`) + `"`
 }
 
-// singleValue runs query and returns its only value. It fails unless the
-// query returns exactly one row with exactly one column.
-func singleValue(ctx context.Context, db *sql.DB, query string) (any, error) {
-	rows, err := db.QueryContext(ctx, query)
+var errEmptyQuery = errors.New("the query is empty or only a comment (in YAML, > joins lines, so a -- comment hides what follows it; use | instead)")
+
+// eachRow runs query and calls row with the values of every row, as SQLite
+// stores them: int64, float64, string, []byte or nil. database/sql would turn
+// some into a bool or a time, depending on the type a column was declared
+// with, and it crashes on a query without a statement. columns is called
+// first, with how many there are.
+func eachRow(ctx context.Context, db *sql.DB, query string, columns func(n int) error, row func(values []any) error) error {
+	conn, err := db.Conn(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	defer func() { _ = rows.Close() }()
-	cols, err := rows.Columns()
-	if err != nil {
-		return nil, err
-	}
-	if len(cols) != 1 {
-		return nil, fmt.Errorf("query must return exactly one column, got %d", len(cols))
-	}
-	if !rows.Next() {
-		if err := rows.Err(); err != nil {
-			return nil, err
+	defer func() { _ = conn.Close() }()
+	return conn.Raw(func(dc any) error {
+		raw, ok := dc.(driver.Conn)
+		if !ok {
+			return errors.New("unexpected SQLite driver")
 		}
-		return nil, errors.New("query returned no rows, expected one")
+		c := raw.Raw()
+		defer c.SetInterrupt(c.SetInterrupt(ctx))
+		stmt, err := prepareOne(c, query)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = stmt.Close() }()
+		if err := columns(stmt.ColumnCount()); err != nil {
+			return err
+		}
+		for stmt.Step() {
+			values := make([]any, stmt.ColumnCount())
+			if err := stmt.Columns(values...); err != nil {
+				return err
+			}
+			if err := row(values); err != nil {
+				return err
+			}
+		}
+		// An error here means that not every row was seen.
+		return stmt.Err()
+	})
+}
+
+// prepareOne compiles query, which must be exactly one statement.
+func prepareOne(c *sqlite3.Conn, query string) (*sqlite3.Stmt, error) {
+	stmt, tail, err := c.Prepare(query)
+	if err != nil {
+		return nil, err
+	}
+	if stmt == nil {
+		return nil, errEmptyQuery
+	}
+	next, _, err := c.Prepare(tail)
+	if next != nil {
+		_ = next.Close()
+	}
+	if next != nil || err != nil {
+		_ = stmt.Close()
+		return nil, errors.New("the query must be one statement")
+	}
+	return stmt, nil
+}
+
+// singleValue runs query and returns its only value, as SQLite stores it. It
+// fails unless the query returns exactly one row with exactly one column.
+func singleValue(ctx context.Context, db *sql.DB, query string) (any, error) {
+	var value any
+	rows := 0
+	err := eachRow(ctx, db, query, oneColumn, func(values []any) error {
+		if rows++; rows > 1 {
+			return errors.New("query returned more than one row, expected one")
+		}
+		value = values[0]
+		return nil
+	})
+	if err == nil && rows == 0 {
+		err = errors.New("query returned no rows, expected one")
+	}
+	if err != nil {
+		return nil, err
+	}
+	return value, nil
+}
+
+func oneColumn(n int) error {
+	if n != 1 {
+		return fmt.Errorf("query must return exactly one column, got %d", n)
+	}
+	return nil
+}
+
+// singleTime is singleValue for a timestamp. It lets the driver read the
+// value first, which knows more ways to write a time in a column that was
+// declared as one.
+func singleTime(ctx context.Context, db *sql.DB, query string) (any, error) {
+	stored, err := singleValue(ctx, db, query)
+	if err != nil {
+		return nil, err
 	}
 	var v any
-	if err := rows.Scan(&v); err != nil {
+	if err := db.QueryRowContext(ctx, query).Scan(&v); err != nil {
 		return nil, err
 	}
-	if rows.Next() {
-		return nil, errors.New("query returned more than one row, expected one")
+	if t, ok := v.(time.Time); ok {
+		return t, nil
 	}
-	return v, rows.Err()
+	return stored, nil
 }
 
 // checkListed compares a files backup with the files that query lists: a path
 // in the first column and, if there is a second one, a size or a SHA-256.
 func checkListed(ctx context.Context, db *sql.DB, query string, set *files.Set) (string, error) {
-	rows, err := db.QueryContext(ctx, query)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = rows.Close() }()
-	cols, err := rows.Columns()
-	if err != nil {
-		return "", err
-	}
-	if len(cols) != 1 && len(cols) != 2 {
-		return "", fmt.Errorf("query must return a path and, if known, a size or SHA-256; got %d columns", len(cols))
-	}
 	check := set.NewListCheck()
-	for rows.Next() {
-		var name, proof any
-		if len(cols) == 1 {
-			if err := rows.Scan(&name); err != nil {
-				return "", err
-			}
-			check.Row(name)
-			continue
+	err := eachRow(ctx, db, query, func(n int) error {
+		if n != 1 && n != 2 {
+			return fmt.Errorf("query must return a path and, if known, a size or SHA-256; got %d columns", n)
 		}
-		if err := rows.Scan(&name, &proof); err != nil {
-			return "", err
+		return nil
+	}, func(values []any) error {
+		if len(values) == 1 {
+			check.Row(values[0])
+		} else {
+			check.RowWithProof(values[0], values[1])
 		}
-		check.RowWithProof(name, proof)
-	}
-	// An error here means that not every row was seen.
-	if err := rows.Err(); err != nil {
+		return nil
+	})
+	if err != nil {
 		return "", err
 	}
 	return check.Result()
@@ -304,8 +367,6 @@ func describeType(v any) string {
 		return "a decimal number"
 	case string, []byte:
 		return "text"
-	case time.Time:
-		return "a timestamp"
 	default:
 		return fmt.Sprintf("a %T", v)
 	}
