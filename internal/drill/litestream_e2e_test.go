@@ -97,7 +97,7 @@ func TestRealLitestreamFileReplica(t *testing.T) {
 		URL: "file://" + replica, Binary: bin, MaxSize: 1 << 30,
 	}}
 	c.Checks.ForeignKeys = false
-	c.Checks.MinRows = map[string]int64{"leads": 320}
+	c.Checks.MinRows = map[string]config.Whole{"leads": 320}
 	c.Checks.SQL = []config.Assertion{{
 		Name:   "late rows were replicated",
 		Query:  "SELECT count(*) FROM leads WHERE email LIKE 'late%'",

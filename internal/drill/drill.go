@@ -202,7 +202,7 @@ func (d *run) execute(ctx context.Context) {
 		d.step("data.foreign_keys", "data", func() error { return checkForeignKeys(ctx, db) })
 	}
 	for _, table := range sortedKeys(ch.MinRows) {
-		want := ch.MinRows[table]
+		want := int64(ch.MinRows[table])
 		d.step("data.min_rows."+table, "data", func() error {
 			n, err := countRows(ctx, db, table)
 			if err != nil {

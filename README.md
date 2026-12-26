@@ -124,7 +124,7 @@ Use `--trigger` to record what started the drill, such as `schedule` or `ci`.
    - `integrity`: `PRAGMA integrity_check` must return exactly `ok`; this
      includes FTS5 and R-Tree indexes
    - `foreign_keys`: no row may break a foreign key
-   - `min_rows`: each listed table has at least N rows
+   - `min_rows`: each listed table has at least N rows (a whole number)
    - `freshness`: the newest timestamp is at most `max_age` old (RPO), and
      not in the future
    - `sql`: your own read-only queries, each returning exactly one expected

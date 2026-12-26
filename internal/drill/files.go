@@ -107,7 +107,7 @@ func (b *filesBackup) restore(ctx context.Context, dir string) (string, error) {
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		return "", errors.New("cannot create a folder for the files backup")
 	}
-	limits := files.Limits{Bytes: int64(b.cfg.MaxSize), Entries: b.cfg.MaxFiles}
+	limits := files.Limits{Bytes: int64(b.cfg.MaxSize), Entries: int(b.cfg.MaxFiles)}
 	var set *files.Set
 	var err error
 	if b.client != nil {
@@ -136,7 +136,7 @@ func (fr *filesRun) check(ctx context.Context, db *sql.DB, app *appRun) {
 		if app != nil {
 			set = appdrill.Given(set, app.app, app.app.Restores[i])
 		}
-		if want := b.cfg.MinFiles; want > 0 {
+		if want := int64(b.cfg.MinFiles); want > 0 {
 			fr.d.stepNote("files."+b.cfg.Name+".min_files", "files", func() (string, error) {
 				n, extras := countFiles(set)
 				note := fmt.Sprintf("%d file(s)", n)

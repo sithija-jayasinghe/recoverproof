@@ -52,14 +52,14 @@ type Files struct {
 	// RestoreTo is where the app expects the files, as SERVICE:/path.
 	RestoreTo string `yaml:"restore_to"`
 	// MinFiles is the fewest files there must be.
-	MinFiles int64 `yaml:"min_files"`
+	MinFiles Whole `yaml:"min_files"`
 	// ListedBy is a query for the files that the database knows about: a
 	// path and, if there is a second column, a size or SHA-256.
 	ListedBy string `yaml:"listed_by"`
 	// MaxSize is the most that an archive, and all files together, may
 	// hold. MaxFiles is how many files and folders there may be.
-	MaxSize  Size `yaml:"max_size"`
-	MaxFiles int  `yaml:"max_files"`
+	MaxSize  Size  `yaml:"max_size"`
+	MaxFiles Whole `yaml:"max_files"`
 }
 
 // Location is the backup's address for reports.
@@ -96,17 +96,17 @@ type App struct {
 type Page struct {
 	Name    string            `yaml:"name"`
 	Service string            `yaml:"service"`
-	Port    int               `yaml:"port"`
+	Port    Whole             `yaml:"port"`
 	Path    string            `yaml:"path"`
 	Headers map[string]string `yaml:"headers"`
 	// Status is the expected status code, 200 by default.
-	Status   int    `yaml:"status"`
+	Status   Whole  `yaml:"status"`
 	Contains string `yaml:"contains"`
 }
 
 // Smoke is the page in the form the drill runs.
 func (p Page) Smoke() appdrill.Smoke {
-	return appdrill.Smoke{Service: p.Service, Port: p.Port, Path: p.Path, Headers: p.Headers, Status: p.Status, Contains: p.Contains}
+	return appdrill.Smoke{Service: p.Service, Port: int(p.Port), Path: p.Path, Headers: p.Headers, Status: int(p.Status), Contains: p.Contains}
 }
 
 // Source says where the backup comes from: a local Path or an S3 object.
@@ -186,7 +186,7 @@ type Checks struct {
 	// ForeignKeys runs PRAGMA foreign_key_check.
 	ForeignKeys bool `yaml:"foreign_keys"`
 	// MinRows maps a table name to the fewest rows it must have.
-	MinRows map[string]int64 `yaml:"min_rows"`
+	MinRows map[string]Whole `yaml:"min_rows"`
 	// Freshness checks that the newest data is recent enough (the RPO).
 	Freshness *Freshness `yaml:"freshness"`
 	// SQL holds custom assertions.
@@ -817,6 +817,23 @@ func (s *S3Source) validate(where string) []error {
 		add(".max_size: must be more than 0")
 	}
 	return errs
+}
+
+// Whole is a whole number. The YAML decoder drops the decimals of a number
+// such as 1.9, which would make a check weaker than what was written.
+type Whole int64
+
+// UnmarshalYAML refuses a number with decimals or an exponent.
+func (w *Whole) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind == yaml.ScalarNode && n.Tag == "!!float" {
+		return fmt.Errorf("line %d: %s must be a whole number", n.Line, n.Value)
+	}
+	var v int64
+	if err := n.Decode(&v); err != nil {
+		return err
+	}
+	*w = Whole(v)
+	return nil
 }
 
 // Size is a number of bytes. It accepts a plain number or a number with a

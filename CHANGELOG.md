@@ -12,6 +12,9 @@ change the config or report format.
 - A backup path that is a link, such as `latest.db`, passed even with a `-wal`
   or `-journal` file beside the real file, so a backup missing recent changes
   could pass. Both places are now checked, and the link is followed only once.
+- `min_rows: 1.9` was read as 1, which made the check weaker than what was
+  written. Decimals are now refused there and in `min_files`, `max_files`,
+  `port` and `status`.
 
 ## [0.4.2] - 2026-12-26
 
