@@ -313,6 +313,8 @@ made itself. Your Compose file is checked field by field first:
   machine or a way out, and any setting Recoverproof does not know.
 - **Every mount** must hold the database or be listed in `start_empty`, as
   `SERVICE:/path`, or get its files from a [files backup](#uploaded-files).
+  As with Docker itself, an empty folder of the machine hides the files that
+  the image has there, and an empty named volume gets a copy of them.
 
 **What it can't do yet:** apps that use Postgres or MySQL, apps that need the
 internet to start, `build:` without a ready-made image, `secrets`, `configs`

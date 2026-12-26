@@ -188,6 +188,53 @@ volumes: {files: }
 	}
 }
 
+// With real Docker, an empty folder of the machine hides the files that the
+// image has there, and an empty volume gets a copy of them. An app must not
+// find more in a drill than it would after a real recovery.
+func TestEmptyMountsAreLikeDocker(t *testing.T) {
+	w := newWorld(t)
+	// The same image, with a file in /seeded.
+	id := dockertest.ID(t)
+	seeded := filepath.Join(t.TempDir(), "seeded")
+	if err := os.Mkdir(seeded, 0o755); err != nil { // #nosec G301 -- the image's user has to read it.
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(seeded, "default.conf"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dockertest.Run(t, "create", "--name", id, w.notes)
+	t.Cleanup(func() { dockertest.Run(t, "rm", "--force", id) })
+	dockertest.Run(t, "cp", seeded, id+":/")
+	dockertest.Run(t, "commit", id, id+":seeded")
+	t.Cleanup(func() { dockertest.Run(t, "image", "rm", "--force", id+":seeded") })
+	w.notes = id + ":seeded"
+
+	app := w.loadWith(t, `services:
+  folder:
+    image: ${IMAGE}
+    command: [count, /seeded, "0"]
+    volumes: ["files:/app/data", "./conf:/seeded"]
+  volume:
+    image: ${IMAGE}
+    command: [count, /seeded, "1"]
+    volumes: ["conf:/seeded"]
+  bare:
+    image: ${IMAGE}
+    command: [count, /seeded, "0"]
+    volumes: [{type: volume, source: bare, target: /seeded, volume: {nocopy: true}}]
+volumes: {files: , conf: , bare: }
+`, []string{"folder:/seeded", "volume:/seeded", "bare:/seeded"}, "folder", "volume", "bare")
+	p := w.project(t)
+	run, err := Start(context.Background(), w.engine, p, app, restored(t), nil, 20*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Second)
+	if err := run.StillUp(context.Background(), p); err != nil {
+		t.Errorf("not the files that Docker would show: %v", err)
+	}
+}
+
 // An empty command or entrypoint must mean what it means to Compose.
 func TestEmptyCommandIsLikeCompose(t *testing.T) {
 	w := newWorld(t)

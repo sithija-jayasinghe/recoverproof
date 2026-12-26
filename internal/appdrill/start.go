@@ -91,7 +91,7 @@ func Start(ctx context.Context, e *docker.Engine, p *docker.Project, app *compos
 			User: s.User, WorkDir: s.WorkDir, Init: s.Init, ReadOnly: s.ReadOnly, Tmpfs: s.Tmpfs,
 		}
 		for _, m := range s.Mounts {
-			c.Mounts = append(c.Mounts, docker.Mount{Volume: volumes[m.Volume], Target: m.Target, ReadOnly: m.ReadOnly})
+			c.Mounts = append(c.Mounts, docker.Mount{Volume: volumes[m.Volume], Target: m.Target, ReadOnly: m.ReadOnly, NoCopy: m.NoCopy})
 		}
 		name, err := p.Create(ctx, c)
 		if err != nil {

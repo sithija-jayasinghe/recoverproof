@@ -15,6 +15,9 @@ change the config or report format.
 - A Litestream replica URL could carry its own endpoint, after a `?` or as a
   host with a port, and so use plain `http`. Such URLs are now refused; use
   the `endpoint` and `region` settings. A `?` in a name is written as `%3F`.
+- In an app drill, a folder of the machine that starts empty showed the files
+  the image has in its place. The real app would not see those, so the drill
+  could pass without them. The folder is now empty.
 
 ## [0.4.3] - 2026-12-26
 

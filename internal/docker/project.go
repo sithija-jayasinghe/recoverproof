@@ -123,6 +123,9 @@ type Mount struct {
 	Volume   string
 	Target   string
 	ReadOnly bool
+	// NoCopy keeps an empty volume empty. Docker would fill it with what the
+	// image has at Target.
+	NoCopy bool
 }
 
 var (
@@ -185,6 +188,9 @@ func (p *Project) Create(ctx context.Context, c Container) (string, error) {
 		mount := "type=volume,source=" + m.Volume + ",target=" + m.Target
 		if m.ReadOnly {
 			mount += ",readonly"
+		}
+		if m.NoCopy {
+			mount += ",volume-nocopy"
 		}
 		args = append(args, "--mount", mount)
 	}

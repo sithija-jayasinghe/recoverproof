@@ -32,14 +32,14 @@ func wantShop() *App {
 		Services: []Service{
 			{
 				Name: "redis", Image: "redis:7", Aliases: []string{"shop-redis"}, Env: map[string]string{},
-				Mounts: []Mount{{"data2", "/data", false}},
+				Mounts: []Mount{{"data2", "/data", false, false}},
 				Health: &Health{Test: []string{"CMD-SHELL", "redis-cli ping"}, Interval: 5 * time.Second},
 			},
 			{
 				Name: "web", Image: "shop/app:1.4", Aliases: []string{"shop-web"}, Env: appEnv,
 				Command:   []string{"gunicorn", "--bind", "0.0.0.0:8000", "shop:make_app()"},
 				Tmpfs:     []string{"/tmp"},
-				Mounts:    []Mount{{"data0", "/app/data", false}, {"data1", "/app/uploads", true}},
+				Mounts:    []Mount{{"data0", "/app/data", false, true}, {"data1", "/app/uploads", true, false}},
 				DependsOn: []Dependency{{"redis", "service_healthy"}},
 				Health: &Health{
 					Test:     []string{"CMD", "curl", "-f", "http://localhost:8000/health"},
@@ -51,7 +51,7 @@ func wantShop() *App {
 				Env:  map[string]string{"SECRET_KEY": "made-up", "DATABASE": "/data/shop.db", "SMTP": "nowhere:25"},
 				User: "1000:1000", WorkDir: "/app", Init: true, ReadOnly: true,
 				// The same data as web has, at the path this service uses.
-				Mounts:    []Mount{{"data0", "/data", false}},
+				Mounts:    []Mount{{"data0", "/data", false, true}},
 				DependsOn: []Dependency{{"redis", "service_started"}},
 			},
 		},
@@ -241,6 +241,29 @@ type recordCompose struct{ env map[string]string }
 func (r *recordCompose) ComposeConfig(_ context.Context, _ string, _ []byte, env map[string]string) ([]byte, error) {
 	r.env = env
 	return []byte(`{"name":"x","services":{"web":{"image":"app:1","environment":{"DOCKER_MODE":null,"LD_THEME":"dark"},"volumes":[{"type":"bind","source":"/x","target":"/data"}]}}}`), nil
+}
+
+// A folder of the machine hides what the image has in its place, and so does
+// a volume with "nocopy".
+func TestMountsThatHideTheImagesFiles(t *testing.T) {
+	app, err := Read([]byte(`{"services": {"web": {"image": "a", "volumes": [
+		{"type": "bind", "source": "/srv/db", "target": "/data"},
+		{"type": "bind", "source": "/srv/conf", "target": "/conf"},
+		{"type": "volume", "source": "named", "target": "/named", "volume": {}},
+		{"type": "volume", "source": "bare", "target": "/bare", "volume": {"nocopy": true}},
+		{"type": "bind", "source": "/srv/files", "target": "/files"}]}}}`), nil, Options{
+		Services: []string{"web"}, Database: "/data/app.db", StartEmpty: []string{"web:/conf", "web:/named", "web:/bare"}, Restore: []string{"web:/files"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, m := range app.Services[0].Mounts {
+		got[m.Target] = m.NoCopy
+	}
+	if want := map[string]bool{"/data": true, "/conf": true, "/named": false, "/bare": true, "/files": true}; !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
 }
 
 func TestDockerIsNotSteeredByTheAppsVariables(t *testing.T) {
