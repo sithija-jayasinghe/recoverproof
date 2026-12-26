@@ -71,7 +71,7 @@ check it, and put `recoverproof` on your `PATH`:
 sha256sum --ignore-missing -c SHA256SUMS      # macOS: shasum -a 256 --ignore-missing -c SHA256SUMS
 
 # Check it was built by this repository's release workflow (GitHub CLI)
-gh attestation verify recoverproof_0.4.3_linux_amd64.tar.gz --repo sithija-jayasinghe/recoverproof
+gh attestation verify recoverproof_0.4.4_linux_amd64.tar.gz --repo sithija-jayasinghe/recoverproof
 ```
 
 The signed provenance is also attached as
