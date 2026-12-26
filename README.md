@@ -169,7 +169,8 @@ What changes for an S3 source:
 - The object must exist, be a plausible size and not be larger than
   `max_size`. With `prefix`, only names matching `pattern` can be picked, so
   a newer checksum or `-wal` file never wins. The report says which object
-  was picked.
+  was picked. If the storage's answer doesn't show which one is the newest,
+  the drill fails.
 - A `-wal` or `-journal` object next to the backup fails the drill. If the
   key isn't allowed to check (S3 answers 403 instead of 404), the drill fails
   too, rather than assuming there is none.
@@ -224,6 +225,9 @@ backups):
 - Not on Windows: Litestream publishes no Windows build, so on Windows
   `precheck.litestream` fails and says so. Run Litestream drills on Linux
   or macOS, for example in WSL. Other sources are not affected.
+- The URL is only the bucket and path (or folder). One with a `?` or a port is
+  refused, because Litestream would take an endpoint from it unchecked. Write
+  a `?` in a name as `%3F`.
 - For `s3://` replicas, credentials come from `AWS_ACCESS_KEY_ID` /
   `AWS_SECRET_ACCESS_KEY` (and `AWS_SESSION_TOKEN`), checked before
   anything runs. Litestream gets only those, a private `HOME` and cloud
@@ -309,6 +313,8 @@ made itself. Your Compose file is checked field by field first:
   machine or a way out, and any setting Recoverproof does not know.
 - **Every mount** must hold the database or be listed in `start_empty`, as
   `SERVICE:/path`, or get its files from a [files backup](#uploaded-files).
+  As with Docker itself, an empty folder of the machine hides the files that
+  the image has there, and an empty named volume gets a copy of them.
 
 **What it can't do yet:** apps that use Postgres or MySQL, apps that need the
 internet to start, `build:` without a ready-made image, `secrets`, `configs`

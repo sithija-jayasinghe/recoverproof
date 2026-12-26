@@ -146,6 +146,40 @@ func TestListPaginates(t *testing.T) {
 	}
 }
 
+// A page that is not a listing must not count as an empty one: the newest
+// backup may have been on it.
+func TestListRefusesOtherAnswers(t *testing.T) {
+	const first = `<ListBucketResult><IsTruncated>true</IsTruncated><NextContinuationToken>t</NextContinuationToken>` +
+		`<Contents><Key>old.db</Key><LastModified>2026-12-01T00:00:00Z</LastModified><Size>1</Size></Contents></ListBucketResult>`
+	const ns = `<?xml version="1.0"?><ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><IsTruncated>false</IsTruncated></ListBucketResult>`
+	for _, tt := range []struct {
+		name, second string
+		ok           bool
+	}{
+		{"a listing", ns, true},
+		{"an error with status 200", `<Error><Code>InternalError</Code></Error>`, false},
+		{"a web page", `<html><body>Sign in</body></html>`, false},
+		{"nothing", "", false},
+		{"cut off", ns[:len(ns)-10], false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f, _ := newFakeS3(t)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Query().Get("continuation-token") == "" {
+					_, _ = w.Write([]byte(first))
+					return
+				}
+				_, _ = w.Write([]byte(tt.second))
+			}))
+			defer srv.Close()
+			objs, err := f.client(t, srv).List(context.Background(), f.bucket, "")
+			if tt.ok != (err == nil) || tt.ok && len(objs) != 1 {
+				t.Fatalf("got %v, %v", objs, err)
+			}
+		})
+	}
+}
+
 func TestRedirectRefused(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "http://127.0.0.1:1/elsewhere", http.StatusTemporaryRedirect)

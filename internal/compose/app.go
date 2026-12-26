@@ -68,6 +68,9 @@ type Mount struct {
 	Volume   string
 	Target   string
 	ReadOnly bool
+	// NoCopy is for a folder of the machine: it hides what the image has at
+	// Target. Docker copies that into an empty volume.
+	NoCopy bool
 }
 
 // Dependency is a service that has to be ready first.
@@ -385,6 +388,7 @@ func (a *App) mount(in map[string]service, byName map[string]Service, opt Option
 			rel, isDatabase := database[key]
 			wanted := slices.Contains(opt.StartEmpty, name+":"+target)
 			emptyUsed[name+":"+target] = true
+			noCopy := v.Type == "bind" || v.Volume.NoCopy
 			if v.Type == "bind" && !slices.Contains(a.Live, v.Source) {
 				a.Live = append(a.Live, v.Source)
 			}
@@ -397,19 +401,19 @@ func (a *App) mount(in map[string]service, byName map[string]Service, opt Option
 				add("service %s: %s holds the database, so it cannot start empty", name, clip(target))
 			case isDatabase:
 				a.DatabaseVolume, a.DatabasePath = volumeFor(key), rel
-				s.Mounts = append(s.Mounts, Mount{a.DatabaseVolume, target, v.ReadOnly})
+				s.Mounts = append(s.Mounts, Mount{a.DatabaseVolume, target, v.ReadOnly, noCopy})
 			case v.Type == "tmpfs":
 				s.Tmpfs = append(s.Tmpfs, target)
 			case restored[key] && wanted:
 				add("service %s: files are restored to %s, so it cannot start empty", name, clip(target))
 			case restored[key]:
-				s.Mounts = append(s.Mounts, Mount{volumeFor(key), target, v.ReadOnly})
+				s.Mounts = append(s.Mounts, Mount{volumeFor(key), target, v.ReadOnly, noCopy})
 			case wanted && (v.Type == "volume" || v.Type == "bind"):
 				volume := volumeFor(key)
 				if !slices.Contains(a.EmptyVolumes, volume) {
 					a.EmptyVolumes = append(a.EmptyVolumes, volume)
 				}
-				s.Mounts = append(s.Mounts, Mount{volume, target, v.ReadOnly})
+				s.Mounts = append(s.Mounts, Mount{volume, target, v.ReadOnly, noCopy})
 			default:
 				add("service %s: the drill has no copy of what is mounted at %s; if the app can start without it, add %s:%s to app.start_empty", name, clip(target), name, clip(target))
 			}

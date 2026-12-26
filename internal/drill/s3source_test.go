@@ -32,6 +32,8 @@ type miniS3 struct {
 	objects  map[string]miniObject
 	status   map[string]int
 	requests int
+	// badDate is a key that is listed with a date nobody can read.
+	badDate string
 }
 
 type miniObject struct {
@@ -85,7 +87,11 @@ func (m *miniS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		prefix := r.URL.Query().Get("prefix")
 		for k, o := range m.objects {
 			if strings.HasPrefix(k, prefix) {
-				res.Contents = append(res.Contents, content{k, o.mod.Format(time.RFC3339), etag(o.data), len(o.data)})
+				date := o.mod.Format(time.RFC3339)
+				if k == m.badDate {
+					date = "yesterday"
+				}
+				res.Contents = append(res.Contents, content{k, date, etag(o.data), len(o.data)})
 			}
 		}
 		_ = xml.NewEncoder(w).Encode(res)
@@ -194,6 +200,45 @@ func TestS3PrefixPicksNewestMatchingObject(t *testing.T) {
 	}
 	if r.Source.Path != "s3://backups/trace/2026-12-21.db" {
 		t.Errorf("source path %q", r.Source.Path)
+	}
+}
+
+// A listing must not make an older backup look like the newest one.
+func TestS3PrefixNeedsDates(t *testing.T) {
+	data := dbBytes(t)
+	tests := []struct {
+		name, badDate string
+		older         bool
+		pass          bool
+	}{
+		{"the newest has no usable date", "trace/new.db", true, false},
+		{"an older one has no usable date", "trace/old.db", true, false},
+		{"another file has no usable date", "trace/notes.txt", true, true},
+		{"there is only one to pick", "trace/new.db", false, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m, url := newMiniS3(t)
+			m.badDate = tt.badDate
+			m.put("trace/new.db", data, now.Add(-time.Hour))
+			m.put("trace/notes.txt", []byte("x"), now)
+			if tt.older {
+				m.put("trace/old.db", data, now.Add(-48*time.Hour))
+			}
+			cfg := s3Config(url)
+			cfg.Source.S3.Key, cfg.Source.S3.Prefix, cfg.Source.S3.Pattern = "", "trace/", "*.db"
+			r, _ := runS3(t, cfg, goodEnv)
+			c := check(t, r, "precheck.object")
+			if tt.pass {
+				if !r.Passed() || r.Source.Path != "s3://backups/trace/new.db" {
+					t.Fatalf("want a pass with new.db, got %s: %v", r.Source.Path, r.Errors)
+				}
+				return
+			}
+			if r.Passed() || c.Status != report.Fail || !strings.Contains(c.Detail, "no usable date for "+tt.badDate) {
+				t.Fatalf("report %s, check %+v", r.Status, c)
+			}
+		})
 	}
 }
 

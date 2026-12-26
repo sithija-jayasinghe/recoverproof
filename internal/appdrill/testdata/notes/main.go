@@ -6,6 +6,8 @@
 //	notes sleep      do nothing
 //	notes exit CODE
 //	notes write FILE write a file, then do nothing
+//	notes count DIR N
+//	                 do nothing if DIR has N files in it, or else exit 1
 package main
 
 import (
@@ -39,6 +41,12 @@ func main() {
 	case "write":
 		if err := os.WriteFile(os.Args[2], []byte("x"), 0o600); err != nil {
 			log.Fatal(err)
+		}
+		time.Sleep(time.Hour)
+	case "count":
+		files, err := os.ReadDir(os.Args[2])
+		if err != nil || strconv.Itoa(len(files)) != os.Args[3] {
+			log.Fatal(len(files), " files, ", err)
 		}
 		time.Sleep(time.Hour)
 	case "exit":
