@@ -7,6 +7,13 @@ change the config or report format.
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-26
+
+Fixes for a backup that could pass while missing recent changes, and for two
+settings that failed without a word. Two configs may need a change: whole
+numbers can't be written as `2.0` or `2e3` any more, and with `on: failure`
+the webhook variable must be set on every run.
+
 ### Fixed
 
 - A backup path that is a link, such as `latest.db`, passed even with a `-wal`
@@ -237,7 +244,8 @@ First release: recovery drills for SQLite backups.
   (http only for localhost), refuses redirects and pins downloads to the
   object's ETag.
 
-[Unreleased]: https://github.com/sithija-jayasinghe/recoverproof/compare/v0.4.2...HEAD
+[Unreleased]: https://github.com/sithija-jayasinghe/recoverproof/compare/v0.4.3...HEAD
+[0.4.3]: https://github.com/sithija-jayasinghe/recoverproof/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/sithija-jayasinghe/recoverproof/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/sithija-jayasinghe/recoverproof/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/sithija-jayasinghe/recoverproof/compare/v0.3.2...v0.4.0
