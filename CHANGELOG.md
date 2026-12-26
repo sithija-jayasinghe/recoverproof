@@ -7,6 +7,14 @@ change the config or report format.
 
 ## [Unreleased]
 
+## [0.4.4] - 2026-12-26
+
+Fixes for an S3 drill that could pass on an older backup, a Litestream URL
+that could use plain `http`, and an app drill that showed files the real app
+would not have. Two configs may need a change: a Litestream URL can't have a
+`?` or a port any more, and an app that needs the image's own files in a
+`start_empty` folder now fails its drill.
+
 ### Fixed
 
 - With `prefix`, a backup that the storage listed without a readable date, or
@@ -256,7 +264,8 @@ First release: recovery drills for SQLite backups.
   (http only for localhost), refuses redirects and pins downloads to the
   object's ETag.
 
-[Unreleased]: https://github.com/sithija-jayasinghe/recoverproof/compare/v0.4.3...HEAD
+[Unreleased]: https://github.com/sithija-jayasinghe/recoverproof/compare/v0.4.4...HEAD
+[0.4.4]: https://github.com/sithija-jayasinghe/recoverproof/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/sithija-jayasinghe/recoverproof/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/sithija-jayasinghe/recoverproof/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/sithija-jayasinghe/recoverproof/compare/v0.4.0...v0.4.1
