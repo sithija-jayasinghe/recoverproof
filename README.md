@@ -127,7 +127,9 @@ Use `--trigger` to record what started the drill, such as `schedule` or `ci`.
    - `freshness`: the newest timestamp is at most `max_age` old (RPO), and
      not in the future
    - `sql`: your own read-only queries, each returning exactly one expected
-     value
+     value, compared as SQLite stores it (`1`, not `true`). To write a query
+     on several lines with `--` comments, use `query: |`: with `>`, YAML joins
+     the lines and the comment hides the rest
    - `restore_time_target`: copying and opening took at most this long (RTO)
 4. **Removes** the sandbox, also on failure, timeout or Ctrl-C. If it can't
    be removed, the drill fails. A drill killed outright (`kill -9`, power
