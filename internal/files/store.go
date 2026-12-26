@@ -17,6 +17,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -43,6 +44,9 @@ type File struct {
 	ModTime time.Time
 	// Stored is where the copy is.
 	Stored string
+	// MacExtra is set for a file that a Mac added to an archive beside a real
+	// one, with its settings. It is restored like any other.
+	MacExtra bool
 }
 
 // Set is a backup that was read completely.
@@ -125,7 +129,8 @@ func (s *store) file(name string, size int64, modTime time.Time, r io.Reader) er
 	}
 	left := s.limits.Bytes - s.bytes
 	hash := sha256.New()
-	f.Size, err = io.Copy(io.MultiWriter(out, hash), io.LimitReader(r, left+1))
+	var start head
+	f.Size, err = io.Copy(io.MultiWriter(out, hash, &start), io.LimitReader(r, left+1))
 	if cerr := out.Close(); err == nil {
 		err = cerr
 	}
@@ -140,9 +145,30 @@ func (s *store) file(name string, size int64, modTime time.Time, r io.Reader) er
 		return s.wrong("has %d bytes, but should have %d", f.Size, size)
 	}
 	f.SHA256 = hex.EncodeToString(hash.Sum(nil))
+	f.MacExtra = isMacExtra(clean, start)
 	s.bytes += f.Size
 	s.files[clean] = f
 	return nil
+}
+
+// head keeps the first bytes that are written to it.
+type head []byte
+
+func (h *head) Write(p []byte) (int, error) {
+	if n := len(macExtraStart) - len(*h); n > 0 {
+		*h = append(*h, p[:min(n, len(p))]...)
+	}
+	return len(p), nil
+}
+
+// macExtraStart is how every AppleDouble file starts.
+const macExtraStart = "\x00\x05\x16\x07"
+
+// isMacExtra reports whether a file is an AppleDouble file, "._name", which
+// a Mac's tar and Finder add for "name". The name alone is not enough: a user
+// can upload a file that is called that.
+func isMacExtra(name string, start head) bool {
+	return strings.HasPrefix(path.Base(name), "._") && string(start) == macExtraStart
 }
 
 // finish checks the backup as a whole.

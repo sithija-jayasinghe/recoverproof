@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 )
 
@@ -147,5 +148,46 @@ func TestStoreReadErrors(t *testing.T) {
 	}
 	for _, size := range []int64{2, 4} {
 		wantError(t, testStore(t, roomy).file("b", size, time.Time{}, io.LimitReader(strings.NewReader("abc"), 3)), "has 3 bytes, but should have")
+	}
+}
+
+func TestMacExtras(t *testing.T) {
+	const extra = "\x00\x05\x16\x07\x00\x02\x00\x00Mac OS X"
+	s := testStore(t, roomy)
+	want := map[string]bool{}
+	for _, f := range []struct {
+		name, data string
+		extra      bool
+	}{
+		{"docs/1.txt", "one", false},
+		{"docs/._1.txt", extra, true},
+		{"._docs", extra, true},
+		{"__MACOSX/docs/._1.txt", extra, true},
+		{"._uploaded", "a user's own file", false},
+		{"._short", "\x00\x05", false},
+		{"._empty", "", false},
+		{"renamed", extra, false},
+		{"._folder/file", extra, false},
+	} {
+		want[f.name] = f.extra
+		if err := s.next(); err != nil {
+			t.Fatal(err)
+		}
+		// One byte at a time, as a slow archive may give them.
+		if err := s.file(f.name, int64(len(f.data)), time.Time{}, iotest.OneByteReader(strings.NewReader(f.data))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set, err := s.finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(set.Files) != len(want) {
+		t.Errorf("got %d files, want all %d", len(set.Files), len(want))
+	}
+	for _, f := range set.Files {
+		if f.MacExtra != want[f.Name] {
+			t.Errorf("%s: MacExtra is %v", f.Name, f.MacExtra)
+		}
 	}
 }
