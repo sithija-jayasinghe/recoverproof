@@ -254,7 +254,7 @@ func (d *run) prepareLocal(ctx context.Context) fetchFunc {
 		return err
 	}) &&
 		d.step("precheck.sqlite_header", "precheck", func() error { return checkHeader(src.path) }) &&
-		d.step("precheck.sidecar_files", "precheck", func() error { return checkSidecars(src.path) })
+		d.step("precheck.sidecar_files", "precheck", func() error { return checkSidecars(d.cfg.Source.Path, src.path) })
 	if !ok {
 		return nil
 	}

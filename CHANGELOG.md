@@ -7,6 +7,12 @@ change the config or report format.
 
 ## [Unreleased]
 
+### Fixed
+
+- A backup path that is a link, such as `latest.db`, passed even with a `-wal`
+  or `-journal` file beside the real file, so a backup missing recent changes
+  could pass. Both places are now checked, and the link is followed only once.
+
 ## [0.4.2] - 2026-12-26
 
 Fixes for a crash that ended a drill without a report or an alert, and for

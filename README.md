@@ -115,7 +115,8 @@ Use `--trigger` to record what started the drill, such as `schedule` or `ci`.
 
 1. **Prechecks** the backup: it exists, starts with the SQLite header, and has
    no `-wal` or `-journal` file beside it (which would mean the file alone may
-   be missing changes).
+   be missing changes). If the path is a link, such as `latest.db`, the real
+   file is checked too.
 2. **Restores** it: copies the file into a private temporary directory,
    recording its SHA-256, and opens the copy. The original backup is never
    opened by SQLite and is never changed.
