@@ -216,6 +216,22 @@ func TestFilesDrillFails(t *testing.T) {
 	}
 }
 
+// A Mac's tar can add a file for each real one, which must not hide a loss.
+func TestFilesDrillMacExtras(t *testing.T) {
+	const extra = "\x00\x05\x16\x07\x00\x02\x00\x00"
+	c := filesConfig(t, folder(t, map[string]string{"docs/1": "one", "docs/._1": extra, "._docs": extra}))
+	c.Files[0].ListedBy, c.Files[0].MinFiles = "", 1
+	r, _ := runDrill(t, c)
+	if got := check(t, r, "files.documents.min_files").Detail; !r.Passed() || got != "1 file(s), not counting 2 that a Mac added" {
+		t.Errorf("got %q, %v", got, r.Errors)
+	}
+	c.Files[0].MinFiles = 2
+	r, _ = runDrill(t, c)
+	if got := check(t, r, "files.documents.min_files").Detail; r.Passed() || got != "1 file(s), not counting 2 that a Mac added, want at least 2" {
+		t.Errorf("got %q", got)
+	}
+}
+
 // A drill that is stopped must not say that files are there.
 func TestFilesDrillInterrupted(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
