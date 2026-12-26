@@ -429,7 +429,8 @@ them; a URL written in the config is rejected. URLs must use `https` (plain
   and check names are shown as code, so they can't mention a channel or
   turn into links. Checked with a real Slack incoming webhook
   (December 2026).
-- With `on: failure`, a passing drill is recorded as `skipped`.
+- With `on: failure`, a passing drill is recorded as `skipped`. The variable
+  must still be set and hold a usable URL, or the run exits `1`.
 - Each notification's outcome is in the report's `notifications` field.
 - A notification that cannot be delivered (unset variable, refused URL,
   error after one retry) makes the run exit `1`, even if the drill passed,

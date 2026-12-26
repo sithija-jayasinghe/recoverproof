@@ -144,7 +144,9 @@ func alertInvalidConfig(ctx context.Context, path, trigger string, stderr io.Wri
 var newSender = notify.New
 
 // sendNotifications sends the result to each configured target and records
-// what happened. A target whose URL variable is unset is a failure.
+// what happened. A target whose URL variable is unset, or holds a URL that
+// would be refused, is a failure even when there is nothing to send: otherwise
+// nobody would know until a drill fails and no alert comes.
 func sendNotifications(ctx context.Context, n *config.Notify, r *report.Report, s *notify.Sender) []report.Notification {
 	out := []report.Notification{}
 	if n == nil {
@@ -159,11 +161,15 @@ func sendNotifications(ctx context.Context, n *config.Notify, r *report.Report, 
 			continue
 		}
 		res := report.Notification{Target: t.kind}
-		switch u := os.Getenv(t.env); {
-		case r.Passed() && n.On == config.NotifyOnFailure:
-			res.Status, res.Detail = report.NotifySkipped, "the drill passed and notify.on is failure"
+		u := os.Getenv(t.env)
+		urlErr := notify.CheckURL(u)
+		switch {
 		case u == "":
 			res.Status, res.Detail = report.NotifyFailed, t.env+" is not set"
+		case urlErr != nil:
+			res.Status, res.Detail = report.NotifyFailed, urlErr.Error()
+		case r.Passed() && n.On == config.NotifyOnFailure:
+			res.Status, res.Detail = report.NotifySkipped, "the drill passed and notify.on is failure"
 		default:
 			if err := send(ctx, s, notify.Target{Kind: t.kind, URL: u}, r); err != nil {
 				res.Status, res.Detail = report.NotifyFailed, err.Error()

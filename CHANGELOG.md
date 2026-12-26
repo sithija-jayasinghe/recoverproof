@@ -15,6 +15,8 @@ change the config or report format.
 - `min_rows: 1.9` was read as 1, which made the check weaker than what was
   written. Decimals are now refused there and in `min_files`, `max_files`,
   `port` and `status`.
+- With `on: failure`, an unset or refused webhook URL went unnoticed while
+  drills passed. It now makes every run exit `1`, as the README says.
 
 ## [0.4.2] - 2026-12-26
 
